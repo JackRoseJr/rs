@@ -10,7 +10,27 @@ import * as TX from './textures.js';
 // ---------------------------------------------------------------- map
 // # wall   . floor   D door   S start   K key   B battery   H medkit
 // M neighbour (enemy) spawn   L ceiling lamp   E front gate (exit)
-const MAP = [
+const params = new URLSearchParams(location.search);
+// Default: a single creepy 40 m x 40 m room (no game mode). Add ?mode=manor for the full manor game.
+const MODE = params.get('mode') === 'manor' ? 'manor' : 'room';
+const GAME = MODE === 'manor';
+
+const ROOM_MAP = [
+  '############',
+  '#..........#',
+  '#..........#',
+  '#..L....L..#',
+  '#..........#',
+  '#..........#',
+  '#..........#',
+  '#..........#',
+  '#..L....L..#',
+  '#..........#',
+  '#.....S....#',
+  '############',
+];
+
+const MANOR_MAP = [
   '#########################',
   '#S..#.....#.......#....K#',
   '#...#.....#.......#.....#',
@@ -31,7 +51,11 @@ const MAP = [
   '#...L...H...........L...E',
   '#########################',
 ];
+const MAP = GAME ? MANOR_MAP : ROOM_MAP;
 const ROWS = MAP.length, COLS = MAP[0].length;
+let START = { c: 1, r: 1 };
+MAP.forEach((row, r) => { const c = row.indexOf('S'); if (c >= 0) START = { c, r }; });
+const START_YAW = GAME ? Math.PI : 0;
 const CS = 4;            // cell size (metres)
 const WH = 3.4;          // wall height
 const EYE = 1.65;
@@ -41,7 +65,6 @@ const cellAt = (c, r) => (r < 0 || c < 0 || r >= ROWS || c >= COLS) ? '#' : grid
 const cx = c => c * CS + CS / 2;
 const cz = r => r * CS + CS / 2;
 
-const params = new URLSearchParams(location.search);
 const DEBUG = params.has('debug');
 const MANUAL = params.has('manual');   // test hook: no automatic render loop
 
@@ -61,7 +84,7 @@ if (isTouch) { $('controls-desktop').classList.add('hidden'); $('controls-touch'
 // ---------------------------------------------------------------- state
 let state = 'loading';     // loading | menu | play | pause | dead | win
 const player = {
-  pos: new THREE.Vector3(cx(1), 0, cz(1)), yaw: Math.PI, pitch: 0,
+  pos: new THREE.Vector3(cx(START.c), 0, cz(START.r)), yaw: START_YAW, pitch: 0,
   health: 100, stamina: 100, exhausted: false, battery: 100, light: true,
   keys: 0, moving: false, sprint: false, bob: 0, stepPhase: 0, hitCool: 0, shake: 0,
   damageTaken: 0, time: 0,
@@ -95,7 +118,7 @@ async function createRenderer() {
 function buildScene() {
   scene = new THREE.Scene();
   scene.background = new THREE.Color(0x030305);
-  scene.fog = new THREE.FogExp2(0x050509, 0.06);
+  scene.fog = new THREE.FogExp2(0x050509, GAME ? 0.06 : 0.028);
 
   camera = new THREE.PerspectiveCamera(74, innerWidth / innerHeight, 0.05, 90);
   camera.rotation.order = 'YXZ';
@@ -115,6 +138,7 @@ function buildScene() {
   camera.add(spot); camera.add(spot.target);
 
   buildWorld();
+  if (!GAME) buildRoomProps();
   buildPickups();
   buildEnemies();
 }
@@ -147,7 +171,7 @@ function buildWorld() {
       if (cellAt(c + dc, r + dr) !== '#') { touches = true; break; }
     }
     if (!touches) continue;
-    const b = r < 5 ? 0 : r < 10 ? 1 : r < 15 ? 0 : 2;
+    const b = GAME ? (r < 5 ? 0 : r < 10 ? 1 : r < 15 ? 0 : 2) : 1;
     bands[b].push([c, r]);
   }
   const wallGeo = new THREE.BoxGeometry(CS, WH, CS);
@@ -164,6 +188,7 @@ function buildWorld() {
   const exitGlow = new THREE.Mesh(new THREE.PlaneGeometry(CS, WH),
     new THREE.MeshBasicMaterial({ color: 0xcfe6ff, fog: false }));
   exitGlow.position.set(COLS * CS + 0.02, WH / 2, cz(17)); exitGlow.rotation.y = -Math.PI / 2;
+  exitGlow.visible = GAME;
   scene.add(exitGlow);
 
   // doors, lamps, gate, start
@@ -262,6 +287,57 @@ function buildWorld() {
       props.push(horiz ? { x0: px - wid / 2, z0: pz - dep / 2, x1: px + wid / 2, z1: pz + dep / 2 }
                        : { x0: px - dep / 2, z0: pz - wid / 2, x1: px + dep / 2, z1: pz + wid / 2 });
     }
+  }
+}
+
+
+// ---------------------------------------------------------------- the empty room
+function makeChair(mat) {
+  const g = new THREE.Group();
+  const seat = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.07, 0.62), mat); seat.position.y = 0.48;
+  const back = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.85, 0.06), mat); back.position.set(0, 0.95, -0.28);
+  g.add(seat, back);
+  for (const [x, z] of [[-0.26, -0.26], [0.26, -0.26], [-0.26, 0.26], [0.26, 0.26]]) {
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.48, 0.06), mat); leg.position.set(x, 0.24, z); g.add(leg);
+  }
+  g.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+  return g;
+}
+function buildRoomProps() {
+  const wood = new THREE.MeshStandardMaterial({ map: TX.doorTexture(), roughness: 0.7 });
+  const crateMat = new THREE.MeshStandardMaterial({ map: TX.crateTexture(), roughness: 0.9 });
+  const mid = (COLS * CS) / 2;     // 24
+
+  // a dark rug and a single chair in the middle of the room, facing the far wall
+  const rug = new THREE.Mesh(new THREE.PlaneGeometry(7, 5), new THREE.MeshStandardMaterial({ color: 0x3a0e12, roughness: 1 }));
+  rug.rotation.x = -Math.PI / 2; rug.position.set(mid, 0.012, mid); rug.receiveShadow = true; scene.add(rug);
+  const chair = makeChair(wood); chair.position.set(mid, 0, mid); chair.rotation.y = Math.PI; scene.add(chair);
+  props.push({ x0: mid - 0.35, z0: mid - 0.35, x1: mid + 0.35, z1: mid + 0.35 });
+
+  // a single bare bulb hanging over the chair
+  const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.14, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffd9a0 }));
+  bulb.position.set(mid, WH - 1.25, mid);
+  const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 1.1, 5), new THREE.MeshStandardMaterial({ color: 0x111111 }));
+  cord.position.set(mid, WH - 0.6, mid);
+  const light = new THREE.PointLight(0xffa04a, 70, 18, 2); light.position.set(mid, WH - 1.35, mid);
+  scene.add(bulb, cord, light);
+  flickerLamps.push({ light, bulb, base: 70, seed: 7.7 });
+
+  // a second chair knocked over in the corner
+  const fallen = makeChair(wood); fallen.position.set(35, 0.31, 13); fallen.rotation.set(0, 0.6, Math.PI / 2); scene.add(fallen);
+  props.push({ x0: 34.2, z0: 12.2, x1: 35.8, z1: 13.8 });
+
+  // scattered crates
+  const R = TX.mulberry(99);
+  const sx = cx(START.c), sz = cz(START.r);
+  for (let i = 0, placed = 0; i < 80 && placed < 7; i++) {
+    const x = 6 + R() * 36, z = 6 + R() * 36, s = 0.9 + R() * 0.6;
+    if (Math.hypot(x - mid, z - mid) < 6 || Math.hypot(x - sx, z - sz) < 6) continue;
+    if (props.some(b => x > b.x0 - 2 && x < b.x1 + 2 && z > b.z0 - 2 && z < b.z1 + 2)) continue;
+    const m = new THREE.Mesh(new THREE.BoxGeometry(s, s, s), crateMat);
+    m.position.set(x, s / 2, z); m.rotation.y = R() * 3; m.castShadow = true; m.receiveShadow = true; scene.add(m);
+    props.push({ x0: x - s * 0.75, z0: z - s * 0.75, x1: x + s * 0.75, z1: z + s * 0.75 });
+    placed++;
   }
 }
 
@@ -441,6 +517,7 @@ function toast(msg, secs = 4) {
 }
 function setPrompt(txt) { if (txt) { el.prompt.textContent = txt; el.prompt.classList.add('show'); } else el.prompt.classList.remove('show'); }
 function updateObjective() {
+  if (!GAME) { el.objective.textContent = ''; el.keys.textContent = ''; return; }
   if (player.keys < KEYS_NEEDED) el.objective.textContent = `Find the brass keys: ${player.keys} / ${KEYS_NEEDED}`;
   else el.objective.textContent = 'Reach the front gate at the east end of the lower hall';
   el.keys.textContent = Array.from({ length: KEYS_NEEDED }, (_, i) => i < player.keys ? '\u25C6' : '\u25C7').join(' ');
@@ -449,7 +526,7 @@ function hurtFlash(a = 1) { el.hurt.style.opacity = String(a); setTimeout(() => 
 
 // ---------------------------------------------------------------- game flow
 function resetGame() {
-  player.pos.set(cx(1), 0, cz(1)); player.yaw = Math.PI; player.pitch = 0;
+  player.pos.set(cx(START.c), 0, cz(START.r)); player.yaw = START_YAW; player.pitch = 0;
   player.health = 100; player.stamina = 100; player.exhausted = false; player.battery = 100; player.light = true;
   player.keys = 0; player.damageTaken = 0; player.time = 0; player.hitCool = 0; player.shake = 0;
   doors.forEach(d => { d.open = d.target = 0; d.solid = true; d.pivot.rotation.y = 0; });
@@ -483,7 +560,7 @@ function onGo() {
   state = 'play'; hideScreen(); el.hud.classList.remove('hidden');
   if (isTouch) el.touch.classList.remove('hidden');
   requestLock();
-  if (!window.__started) { window.__started = true; toast('Find three keys. Stay out of the dark. Stay quiet.', 5); }
+  if (!window.__started) { window.__started = true; if (GAME) toast('Find three keys. Stay out of the dark. Stay quiet.', 5); }
 }
 
 function pause() {
@@ -550,7 +627,7 @@ function update(dt) {
 
   // --- flashlight
   if (player.light) {
-    player.battery -= 1.1 * dt;
+    if (GAME) player.battery -= 1.1 * dt;   // the room has endless battery
     if (player.battery <= 0) { player.battery = 0; player.light = false; toast('The flashlight dies...', 3); }
   }
   let flick = 1;
@@ -572,14 +649,17 @@ function update(dt) {
     d.pivot.rotation.y = d.alongX ? -d.open * 1.75 : d.open * 1.75;
   });
   // gate
-  const gx = gate.c * CS + CS / 2, gzz = cz(gate.r);
-  const gd = Math.hypot(gx - player.pos.x, gzz - player.pos.z);
-  if (player.keys >= KEYS_NEEDED && !gate.unlocked && gd < 7) {
-    gate.unlocked = true; gate.target = 1; AU.gateOpen(); toast('Three keys turn. The front gate groans open.', 4);
-    gate.lamp.material.color.set(0x35ff6a); gate.lampLight.color.set(0x35ff6a);
+  let gd = 99;
+  if (gate) {
+    const gx = gate.c * CS + CS / 2, gzz = cz(gate.r);
+    gd = Math.hypot(gx - player.pos.x, gzz - player.pos.z);
+    if (player.keys >= KEYS_NEEDED && !gate.unlocked && gd < 7) {
+      gate.unlocked = true; gate.target = 1; AU.gateOpen(); toast('Three keys turn. The front gate groans open.', 4);
+      gate.lamp.material.color.set(0x35ff6a); gate.lampLight.color.set(0x35ff6a);
+    }
+    gate.open += (gate.target - gate.open) * Math.min(1, dt * 0.7);
+    gate.group.position.y = gate.open * (WH - 0.2);
   }
-  gate.open += (gate.target - gate.open) * Math.min(1, dt * 0.7);
-  gate.group.position.y = gate.open * (WH - 0.2);
 
   // prompts + interaction
   let prompt = '';
@@ -622,7 +702,7 @@ function update(dt) {
   }
 
   // --- win
-  if (player.pos.x > (gate.c * CS) + 1.2 && gate.open > 0.85) win();
+  if (gate && player.pos.x > (gate.c * CS) + 1.2 && gate.open > 0.85) win();
 
   // --- camera
   const bobY = player.moving ? Math.sin(player.bob) * (player.sprint ? 0.07 : 0.04) : 0;
@@ -893,15 +973,21 @@ async function boot() {
     backendName = renderer.backend?.isWebGPUBackend ? 'WebGPU' : 'WebGL2 (fallback)';
     buildScene();
     updateObjective();
+    if (!GAME) {
+      el.health.closest('.bar').style.display = 'none'; el.keys.style.display = 'none'; el.objective.style.display = 'none';
+      document.querySelector('.tag').textContent = 'A single room. Nothing else, yet.';
+      document.querySelector('.story').textContent = 'Forty metres by forty metres of dark. Explore the room.';
+      document.querySelectorAll('.controls li').forEach(li => { if (/open doors/.test(li.textContent) || /^USE/.test(li.textContent)) li.remove(); });
+    }
     el.badge.style.whiteSpace = 'pre';
     el.status.textContent = `Renderer: ${backendName}`;
     el.go.disabled = false; el.go.textContent = 'Enter the house'; el.go.onclick = onGo;
     state = 'menu';
     // render once so the menu has a backdrop
-    camera.position.set(cx(1), EYE, cz(1)); camera.rotation.set(0, Math.PI, 0);
+    camera.position.set(cx(START.c), EYE, cz(START.r)); camera.rotation.set(0, START_YAW, 0);
     if (!MANUAL) renderer.setAnimationLoop(frame);
     window.__rnn = {
-      THREE, renderer, scene, camera, player, enemies, doors, pickups, gate, props, spot, flickerLamps,
+      MODE, THREE, renderer, scene, camera, player, enemies, doors, pickups, gate, props, spot, flickerLamps,
       get state() { return state; }, cx, cz, CS, update, collide, findPath, lineOfSight,
       frame: dt => { pollGamepad(dt); if (state !== 'play') updatePadStatus(); update(dt); renderer.render(scene, camera); },
       render: () => renderer.render(scene, camera),

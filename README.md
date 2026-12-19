@@ -4,7 +4,12 @@ An original first-person survival-horror game that runs in the browser. You've j
 
 Built with **Three.js** using the **WebGPU renderer** (`WebGPURenderer`). On browsers without WebGPU it falls back to WebGL2 automatically. The badge in the top-right corner shows which backend is active.
 
-## Play
+## Modes
+
+- **Default: the room.** A single creepy 40 m x 40 m room to walk around in. No enemies, no objectives, no game mode yet. Just the atmosphere.
+- **`?mode=manor`**: the full manor game (find three keys, avoid the creatures, reach the gate). Open `.../rs/?mode=manor`.
+
+## Play (manor mode)
 
 Find the three brass keys, stay out of the dark, and reach the front gate.
 
