@@ -102,7 +102,8 @@ const pickups = [];
 const enemies = [];
 const props = [];              // extra AABB colliders {x0,z0,x1,z1}
 let gate = null;
-let roomBulb = null;   // the single flickering light of the room
+let roomBulb = null;   // the flickering bulb of the room
+let statueLight = null; // uplight at the statue's feet (on the same flickering circuit)
 let backendName = '';
 
 async function createRenderer() {
@@ -327,6 +328,10 @@ function updateRoomBulb(dt) {
   const v = Math.max(0, flk.level);
   roomBulb.light.intensity = roomBulb.base * v;
   roomBulb.bulb.material.color.setRGB(Math.max(0.03, v), Math.max(0.025, v * 0.82), Math.max(0.02, v * 0.6));
+  if (statueLight) {
+    statueLight.light.intensity = statueLight.base * v;
+    statueLight.lens.material.color.setRGB(Math.max(0.02, v * 0.86), Math.max(0.025, v * 0.9), Math.max(0.03, v));
+  }
   AU.setHum(v);
 }
 
@@ -342,6 +347,60 @@ function makeChair(mat) {
   g.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
   return g;
 }
+
+function buildStatue(x, z) {
+  const stone = new THREE.MeshStandardMaterial({ color: 0x80848c, roughness: 0.92, metalness: 0.0, flatShading: true });
+  const dark = new THREE.MeshStandardMaterial({ color: 0x050505, roughness: 1 });
+  const g = new THREE.Group(); g.position.set(x, 0, z);   // faces +z (towards the player's start)
+  const add = (mesh, px, py, pz, parent = g) => { mesh.position.set(px, py, pz); mesh.castShadow = true; mesh.receiveShadow = true; parent.add(mesh); return mesh; };
+
+  // pedestal + plinth
+  add(new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.5, 1.15), stone), 0, 0.25, 0);
+  add(new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.08, 1.3), stone), 0, 0.04, 0);
+  // robed body, shoulders, neck
+  add(new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.58, 1.6, 10), stone), 0, 1.3, 0);
+  for (let i = 0; i < 6; i++) {            // robe folds
+    const a = (i / 6) * Math.PI * 2, f = add(new THREE.Mesh(new THREE.BoxGeometry(0.07, 1.4, 0.07), stone), Math.cos(a) * 0.5, 1.25, Math.sin(a) * 0.5);
+    f.rotation.set(Math.sin(a) * 0.1, 0, -Math.cos(a) * 0.1);
+  }
+  add(new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.2, 0.42), stone), 0, 2.12, 0);
+  add(new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.13, 0.16, 8), stone), 0, 2.3, 0);
+
+  // head with carved face (features catch the light from below)
+  const head = add(new THREE.Mesh(new THREE.SphereGeometry(0.19, 14, 12), stone), 0, 2.5, 0.0);
+  head.scale.set(0.9, 1.15, 1.0);
+  add(new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.05, 0.1), stone), 0, 2.575, 0.15);                // heavy brow
+  const nose = add(new THREE.Mesh(new THREE.ConeGeometry(0.04, 0.15, 5), stone), 0, 2.49, 0.2); nose.rotation.x = Math.PI / 2;
+  for (const sx of [-1, 1]) { const eye = add(new THREE.Mesh(new THREE.SphereGeometry(0.036, 8, 6), dark), sx * 0.07, 2.535, 0.165); eye.scale.z = 0.6; }   // hollow eyes
+  add(new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.018, 0.04), dark), 0, 2.4, 0.18);                   // mouth
+  add(new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.06, 0.06), stone), 0, 2.36, 0.17);                 // chin
+  // hood behind the face
+  const hood = add(new THREE.Mesh(new THREE.SphereGeometry(0.26, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.72), stone), 0, 2.46, -0.1); hood.scale.set(1, 1.2, 1);
+
+  // arms reaching forward, palms open
+  for (const sx of [-1, 1]) {
+    const sh = new THREE.Group(); sh.position.set(sx * 0.5, 2.1, 0); sh.rotation.x = -0.8; g.add(sh);
+    add(new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.62, 0.15), stone), 0, -0.31, 0, sh);
+    const el = new THREE.Group(); el.position.set(0, -0.62, 0); el.rotation.x = -0.9; sh.add(el);
+    add(new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.55, 0.13), stone), 0, -0.27, 0, el);
+    add(new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.16, 0.06), stone), 0, -0.6, 0, el);
+  }
+  scene.add(g);
+  props.push({ x0: x - 0.65, z0: z - 0.65, x1: x + 0.65, z1: z + 0.65 });
+
+  // the uplight: a low floor lamp in front of the pedestal aimed up at the face (and the shadow it throws up the wall)
+  const housing = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.2, 0.18, 12), new THREE.MeshStandardMaterial({ color: 0x1a1a1c, metalness: 0.6, roughness: 0.5 }));
+  housing.position.set(x, 0.09, z + 2.7); housing.castShadow = true; scene.add(housing);
+  const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.02, 12), new THREE.MeshBasicMaterial({ color: 0xdce6ff }));
+  lens.position.set(x, 0.19, z + 2.7); scene.add(lens);
+  const up = new THREE.SpotLight(0xdce6ff, 170, 12, 0.55, 0.35, 2);
+  up.position.set(x, 0.24, z + 2.7); up.target.position.set(x, 2.35, z);
+  up.castShadow = true; up.shadow.mapSize.set(1024, 1024); up.shadow.camera.near = 0.2; up.shadow.camera.far = 12; up.shadow.bias = -0.0005;
+  scene.add(up, up.target);
+  statueLight = { light: up, lens, base: 170 };
+  props.push({ x0: x - 0.2, z0: z + 2.5, x1: x + 0.2, z1: z + 2.9 });
+}
+
 function buildRoomProps() {
   const wood = new THREE.MeshStandardMaterial({ map: TX.doorTexture(), roughness: 0.7 });
   const crateMat = new THREE.MeshStandardMaterial({ map: TX.crateTexture(), roughness: 0.9 });
@@ -364,6 +423,9 @@ function buildRoomProps() {
   light.shadow.camera.near = 0.3; light.shadow.camera.far = 42; light.shadow.bias = -0.0006;
   scene.add(bulb, cord, light);
   roomBulb = { light, bulb, base: 520 };
+
+  // a stone statue at the far (north) end, lit from below, facing the room
+  buildStatue(mid, 8);
 
   // a second chair knocked over in the corner
   const fallen = makeChair(wood); fallen.position.set(35, 0.31, 13); fallen.rotation.set(0, 0.6, Math.PI / 2); scene.add(fallen);
