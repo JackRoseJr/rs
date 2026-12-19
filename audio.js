@@ -1,5 +1,5 @@
 // Fully procedural audio: no sound files. Everything is synthesised with Web Audio.
-let ctx = null, master = null, noiseBuf = null, drone = null, hum = null;
+let ctx = null, master = null, noiseBuf = null, drone = null, hum = null, buzz = null;
 
 function ok() { return !!ctx; }
 
@@ -38,6 +38,23 @@ export function initAudio() {
   hum = ctx.createGain(); hum.gain.value = 0; hum.connect(master);
   const hf = ctx.createBiquadFilter(); hf.type = 'bandpass'; hf.frequency.value = 220; hf.Q.value = 1.2; hf.connect(hum);
   [100, 200.7, 301].forEach((f, i) => { const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f; const g = ctx.createGain(); g.gain.value = [0.5, 0.25, 0.12][i]; o.connect(g); g.connect(hf); o.start(); });
+
+  // Fluorescent tube buzz: mains hum at 120 Hz with bright harmonics and a little hiss (see setBuzz)
+  buzz = ctx.createGain(); buzz.gain.value = 0; buzz.connect(master);
+  const bf = ctx.createBiquadFilter(); bf.type = 'bandpass'; bf.frequency.value = 900; bf.Q.value = 0.7; bf.connect(buzz);
+  [120, 240, 360, 600, 960].forEach((f, i) => { const o = ctx.createOscillator(); o.type = 'square'; o.frequency.value = f * (1 + i * 0.0007); const g = ctx.createGain(); g.gain.value = [0.5, 0.35, 0.22, 0.12, 0.08][i]; o.connect(g); g.connect(bf); o.start(); });
+  const ns = ctx.createBufferSource(); ns.buffer = noiseBuf; ns.loop = true;
+  const nh = ctx.createBiquadFilter(); nh.type = 'highpass'; nh.frequency.value = 5200; const ng = ctx.createGain(); ng.gain.value = 0.12;
+  ns.connect(nh); nh.connect(ng); ng.connect(buzz); ns.start();
+}
+export function setBuzz(level) {
+  if (!buzz || !ctx) return;
+  buzz.gain.setTargetAtTime(0.05 * Math.max(0, Math.min(1.5, level)), ctx.currentTime, 0.015);
+}
+// the click/crack of a tube striking or dropping out
+export function tubeTick(vol = 0.5) {
+  burst({ dur: 0.05, f0: 4200, f1: 2500, q: 1.0, peak: 0.28 * vol, type: 'highpass', a: 0.001 });
+  tone({ type: 'square', f0: 1500, f1: 300, dur: 0.04, peak: 0.07 * vol, lp: 4000, a: 0.001 });
 }
 export function setHum(level) {
   if (!hum || !ctx) return;

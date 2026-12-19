@@ -650,6 +650,80 @@ function updateFlames(dt) {
   }
 }
 
+
+// ---------------------------------------------------------------- buzzing, flickering fluorescent tubes
+// Three ceiling fixtures: one failing badly, one that mostly holds, one dead that keeps trying to start.
+// Only one tube may be stuttering at a time, and the red strobes pause while it does, so flashes stay under 3 per second.
+const tubes = []; let tubeClock = 0, tubeLock = 0, tubeHold = false, tubeSoundT = 0;
+function buildTubes() {
+  const dot = TX.softDotTexture();
+  const hous = new THREE.MeshStandardMaterial({ color: 0x1d201e, roughness: 0.8, metalness: 0.3 });
+  const defs = [{ x: 38, z: 12, mode: 'bad' }, { x: 38, z: 20, mode: 'steady' }, { x: 38, z: 28, mode: 'dead' }];
+  for (const d of defs) {
+    const g = new THREE.Group(); g.position.set(d.x, WH, d.z); scene.add(g);
+    const box = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.07, 1.35), hous); box.position.y = -0.035; g.add(box);
+    const mat = new THREE.MeshBasicMaterial({ color: 0x151815, fog: false });
+    for (const sx of [-0.07, 0.07]) { const t = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 1.2, 8), mat); t.rotation.x = Math.PI / 2; t.position.set(sx, -0.105, 0); g.add(t); }
+    const diff = new THREE.Mesh(new THREE.PlaneGeometry(0.26, 1.2), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }));
+    diff.rotation.x = Math.PI / 2; diff.position.y = -0.13; g.add(diff);
+    const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: dot, color: 0xb8ffd0, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0, fog: false }));
+    halo.scale.set(2.4, 2.4, 1); halo.position.y = -0.25; g.add(halo);
+    const light = new THREE.PointLight(0xcfffe2, 0, 18, 2); light.position.y = -0.4; g.add(light);
+    const T = { g, mat, diff, halo, light, mode: d.mode, base: 120, lvl: d.mode === 'dead' ? 0 : 1, raw: d.mode === 'dead' ? 0 : 1, seq: null, si: 0, st: 0, next: 2 + Math.random() * 6, x: d.x, z: d.z };
+    tubes.push(T);
+  }
+}
+const SEQ = {
+  dip2: [[0.12, 0.07], [1, 0.4], [0.12, 0.06]],                                             // two quick dropouts, spaced out
+  dip3: [[0.1, 0.07], [1, 0.4], [0.1, 0.07], [1, 0.4], [0.15, 0.06]],
+  start: [[0.2, 0.08], [0, 0.3], [0.45, 0.07], [0, 0.32], [0.75, 0.1], [0, 0.36], [1, 0.2]],    // the stuttering warm-up of a starting tube
+  tryDead: [[0.4, 0.07], [0, 0.4], [0.2, 0.06], [0, 0.05]],
+};
+function seqLen(q) { return q.reduce((a, b) => a + b[1], 0); }
+function startSeq(T, key, finalLevel) {
+  // the strobes go quiet for a full second first, so no window of one second ever holds more than 3 flashes
+  const q = SEQ[key]; T.pending = q; T.delay = 1.0; T.final = finalLevel; tubeLock = tubeClock + 1.0 + seqLen(q) + 0.35;
+}
+function beginSeq(T) { const q = T.pending; T.pending = null; T.seq = q; T.si = 0; T.st = 0; T.raw = q[0][0]; tubeTick(T, 0.9); }
+function tubeTick(T, v) {
+  const dx = T.x - player.pos.x, dz = T.z - player.pos.z, d = Math.hypot(dx, dz);
+  AU.tubeTick(v / (1 + (d / 7) * (d / 7)));
+}
+function updateTubes(dt) {
+  tubeClock += dt;
+  const flicker = strobeOn;                         // the same T / ?nostrobe / reduced-motion switch as the strobes
+  tubeHold = flicker && tubeClock < tubeLock;
+  let buzz = 0;
+  for (const T of tubes) {
+    if (!flicker) { T.seq = null; T.pending = null; T.raw = T.mode === 'dead' ? 0 : (T.mode === 'bad' ? 0.8 : 0.95); }
+    else if (T.pending) { T.delay -= dt; if (T.delay <= 0) beginSeq(T); }
+    else if (T.seq) {
+      T.st += dt;
+      while (T.seq && T.st >= T.seq[T.si][1]) {
+        T.st -= T.seq[T.si][1]; T.si++;
+        if (T.si >= T.seq.length) { T.seq = null; T.raw = T.final; T.next = (T.mode === 'bad' ? 4 : T.mode === 'steady' ? 22 : 14) + Math.random() * (T.mode === 'bad' ? 7 : 24); break; }
+        const prev = T.raw; T.raw = T.seq[T.si][0]; if ((prev > 0.3) !== (T.raw > 0.3)) tubeTick(T, 0.6);
+      }
+    } else {
+      T.next -= dt;
+      if (T.next <= 0 && tubeClock >= tubeLock) {
+        if (T.mode === 'dead') startSeq(T, 'tryDead', 0);
+        else if (T.mode === 'bad' && Math.random() < 0.18) { T.final = 1; startSeq(T, 'start', 1); }
+        else startSeq(T, T.mode === 'bad' && Math.random() < 0.5 ? 'dip3' : 'dip2', T.mode === 'bad' ? 0.88 : 0.97);
+      } else if (T.next <= 0) T.next = 0.5;
+      if (T.mode !== 'dead' && !T.seq) T.raw = (T.mode === 'bad' ? 0.88 : 0.97) + (Math.random() - 0.5) * (T.mode === 'bad' ? 0.1 : 0.03);   // ripple
+    }
+    // fluorescent phosphor: lights instantly, fades quickly
+    T.lvl = T.raw > T.lvl ? T.raw : Math.max(T.raw, T.lvl - dt * 12);
+    const v = T.lvl;
+    T.mat.color.setRGB(0.08 + 0.80 * v, 0.09 + 0.91 * v, 0.08 + 0.84 * v);
+    T.light.intensity = T.base * v; T.halo.material.opacity = 0.85 * v; T.diff.material.opacity = 0.35 * v; T.diff.material.color.setRGB(0.8, 1.0, 0.86);
+    const d = Math.hypot(T.x - player.pos.x, T.z - player.pos.z);
+    buzz += v * (T.mode === 'bad' ? 1.1 : 1) / (1 + (d / 5) * (d / 5));
+  }
+  AU.setBuzz(buzz);
+}
+
 // ---------------------------------------------------------------- emergency strobes
 // Safety: two alternating banks, each flashing 1.2 Hz, so the room never flashes more than ~2.4 times a second
 // (under the commonly used 3 flashes/second limit). Light is red only. T / Select toggles them; ?nostrobe disables them.
@@ -680,14 +754,15 @@ function updateStrobes(dt) {
   const period = 0.833, ph = (strobeT % period) / period;       // 1.2 Hz per bank (2.4 flashes/s overall)
   for (const s of strobes) {
     const on = s.bank === 'A' ? ph < 0.4 : (ph >= 0.5 && ph < 0.9);   // banks alternate, never together
-    s.level += ((strobeOn && on ? 1 : 0) - s.level) * Math.min(1, dt * 40);
+    if (tubeHold) s.blocked = true; else if (!on) s.blocked = false;      // after a tube stutter, wait for the bank's next cycle (no extra flash)
+    s.level += ((strobeOn && on && !s.blocked ? 1 : 0) - s.level) * Math.min(1, dt * 40);
     s.light.intensity = s.base * s.level;
     s.lens.material.color.setRGB(0.18 + 0.82 * s.level, 0.02 + 0.05 * s.level, 0.02 + 0.04 * s.level);
   }
 }
 function toggleStrobe() {
   strobeOn = !strobeOn;
-  toast(strobeOn ? 'Strobe lights on.' : 'Strobe lights off.', 2);
+  toast(strobeOn ? 'Flashing lights on.' : 'Flashing lights off.', 2);
 }
 
 // ---------------------------------------------------------------- the empty room
@@ -787,6 +862,7 @@ function buildRoomProps() {
   buildBacklitFog();
   buildPhantoms();
   buildFlames();
+  buildTubes();
 
   // a second chair knocked over in the corner
   const fallen = makeChair(wood); fallen.position.set(35, 0.31, 13); fallen.rotation.set(0, 0.6, Math.PI / 2); scene.add(fallen);
@@ -1176,7 +1252,7 @@ function update(dt) {
   camera.rotation.set(player.pitch + (player.moving ? Math.cos(player.bob * 0.5) * 0.004 : 0), player.yaw, (player.moving ? Math.sin(player.bob * 0.5) * 0.006 : 0));
 
   // --- lamps
-  if (!GAME) { updateRoomBulb(dt); updateStrobes(dt); updateMoonlight(dt); updateBacklitFog(dt); updatePhantoms(dt); updateFlames(dt); }
+  if (!GAME) { updateRoomBulb(dt); updateStrobes(dt); updateMoonlight(dt); updateBacklitFog(dt); updatePhantoms(dt); updateFlames(dt); updateTubes(dt); }
   for (const l of flickerLamps) {
     const t = player.time * 9 + l.seed;
     const n = Math.sin(t) * Math.sin(t * 2.7 + 1.3);
@@ -1446,9 +1522,9 @@ async function boot() {
       const warn = $('warn');
       warn.classList.remove('hidden');
       warn.innerHTML = strobeOn
-        ? '<b>Warning:</b> this room contains flashing, strobing lights (under 3 flashes a second). Press <b>T</b> (or Select) to turn them off, or add <b>?nostrobe</b> to the web address.'
+        ? '<b>Warning:</b> this room contains flashing, strobing and flickering lights (never more than 3 flashes a second). Press <b>T</b> (or Select) to turn them off, or add <b>?nostrobe</b> to the web address.'
         : 'Flashing lights are <b>off</b> (your device asks for reduced motion). Press <b>T</b> (or Select) to turn them on.';
-      const li = document.createElement('li'); li.innerHTML = '<b>T</b> strobes on/off'; $('controls-desktop').appendChild(li);
+      const li = document.createElement('li'); li.innerHTML = '<b>T</b> flashing lights on/off'; $('controls-desktop').appendChild(li);
       document.querySelector('.tag').textContent = 'A single room. Nothing else, yet.';
       document.querySelector('.story').textContent = 'Forty metres by forty metres of dark. Explore the room.';
       document.querySelectorAll('.controls li').forEach(li => { if (/open doors/.test(li.textContent) || /^USE/.test(li.textContent)) li.remove(); });
@@ -1461,7 +1537,7 @@ async function boot() {
     camera.position.set(cx(START.c), EYE, cz(START.r)); camera.rotation.set(0, START_YAW, 0);
     if (!MANUAL) renderer.setAnimationLoop(frame);
     window.__rnn = {
-      MODE, moons, fogLayers, sils, phantoms, flames, strobes, toggleStrobe, THREE, renderer, scene, camera, player, enemies, doors, pickups, gate, props, spot, flickerLamps,
+      MODE, moons, fogLayers, sils, phantoms, flames, tubes, strobes, toggleStrobe, THREE, renderer, scene, camera, player, enemies, doors, pickups, gate, props, spot, flickerLamps,
       get state() { return state; }, cx, cz, CS, update, collide, findPath, lineOfSight,
       frame: dt => { pollGamepad(dt); if (state !== 'play') updatePadStatus(); update(dt); renderer.render(scene, camera); },
       render: () => renderer.render(scene, camera),
