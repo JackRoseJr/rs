@@ -56,6 +56,18 @@ export function tubeTick(vol = 0.5) {
   burst({ dur: 0.05, f0: 4200, f1: 2500, q: 1.0, peak: 0.28 * vol, type: 'highpass', a: 0.001 });
   tone({ type: 'square', f0: 1500, f1: 300, dur: 0.04, peak: 0.07 * vol, lp: 4000, a: 0.001 });
 }
+// the mains cut out: a heavy thunk, a falling whine, and everything electric dies
+export function powerDown() {
+  tone({ type: 'sine', f0: 70, f1: 28, dur: 0.6, peak: 0.55, a: 0.003 });
+  burst({ dur: 0.09, f0: 2500, f1: 600, q: 0.8, peak: 0.4, type: 'highpass', a: 0.001 });
+  tone({ type: 'sawtooth', f0: 1800, f1: 70, dur: 0.7, peak: 0.1, lp: 3000, a: 0.002 });
+}
+// and back: a relay slams, a rising whine, a surge of hum
+export function powerUp() {
+  burst({ dur: 0.07, f0: 3000, f1: 1200, q: 0.9, peak: 0.45, type: 'highpass', a: 0.001 });
+  tone({ type: 'sine', f0: 55, f1: 40, dur: 0.5, peak: 0.45, a: 0.003, delay: 0.02 });
+  tone({ type: 'sawtooth', f0: 90, f1: 1400, dur: 0.55, peak: 0.09, lp: 3500, a: 0.01, delay: 0.05 });
+}
 export function setHum(level) {
   if (!hum || !ctx) return;
   hum.gain.setTargetAtTime(0.045 * Math.max(0, Math.min(1.4, level)), ctx.currentTime, 0.02);

@@ -310,6 +310,42 @@ function buildWorld() {
 
 
 
+// ---------------------------------------------------------------- sudden blackouts
+// Now and then the mains die: the bulb, statue uplight, tubes and the glow behind the fog all cut at once.
+// What's left: the red emergency strobes, the candle and lantern (guttering), the moon (behind cloud) and your flashlight.
+let powerF = 1, powerQuiet = false;
+const power = { state: 'on', next: params.has('blackout') ? 2 : 22 + Math.random() * 14, dur: 0, seq: null, si: 0, st: 0, surge: 0, after: 0, phPrev: 0 };
+const POWER_RESTORE = [[0.35, 0.06], [0, 0.35], [1.3, 0.25]];
+function updatePower(dt) {
+  const ph = (strobeT % 0.833) / 0.833, wrapped = ph < power.phPrev; power.phPrev = ph;
+  if (power.state === 'on') {
+    power.next -= dt; if (power.after > 0) power.after -= dt;
+    if (power.surge > 0) { power.surge = Math.max(0, power.surge - dt * 2.2); }
+    powerF = 1 + power.surge;
+    // cut exactly as a strobe bank lights, so the cut and the strobe count as one flash
+    if (power.next <= 0 && (wrapped || !strobeOn)) {
+      power.state = 'out'; power.dur = Math.random() < 0.2 ? 10 + Math.random() * 4 : 3 + Math.random() * 5; powerF = 0;
+      AU.powerDown(); for (const f of flames) f.gut = 0.45 + Math.random() * 0.4;
+    }
+  } else if (power.state === 'out') {
+    power.dur -= dt; powerF = 0;
+    if (power.dur <= 0) {
+      if (strobeOn) { power.state = 'restore'; power.seq = POWER_RESTORE; power.si = 0; power.st = 0; powerF = power.seq[0][0]; }
+      else { power.state = 'on'; powerF = 1; power.surge = 0.3; power.next = 40 + Math.random() * 50; }
+      AU.powerUp();
+    }
+  } else {                                           // 'restore': a short stuttering power-up
+    power.st += dt;
+    while (power.state === 'restore' && power.st >= power.seq[power.si][1]) {
+      power.st -= power.seq[power.si][1]; power.si++;
+      if (power.si >= power.seq.length) { power.state = 'on'; power.surge = 0.3; power.after = 0.6; power.next = 40 + Math.random() * 50; powerF = 1.3; break; }
+    }
+    if (power.state === 'restore') powerF = power.seq[power.si][0];
+  }
+  // the strobes keep running as emergency lights, but go quiet for a second before the mains return and while they stutter back
+  powerQuiet = strobeOn && ((power.state === 'out' && power.dur < 1.0) || power.state === 'restore' || (power.state === 'on' && power.after > 0));
+}
+
 // ---------------------------------------------------------------- the flickering bulb
 const flk = { t: 0, next: 2.5, burst: 0, stutter: 0, lvl: 1, dark: 0, level: 1 };
 
@@ -355,7 +391,7 @@ function updateRoomBulb(dt) {
     flk.level = 0.8 + 0.13 * Math.sin(flk.t * 41) * Math.sin(flk.t * 9.7) + (Math.random() - 0.5) * 0.07 - (Math.sin(flk.t * 0.9) > 0.92 ? 0.35 : 0);
     if (flk.next <= 0) { flk.burst = 0.25 + Math.random() * 1.2; flk.next = 2 + Math.random() * 6; }
   }
-  const base = Math.max(0, flk.level);
+  const base = Math.max(0, flk.level) * powerF;
   const v = base * proximityFail(roomBulb.fx, Math.hypot(player.pos.x - roomBulb.x, player.pos.z - roomBulb.z), dt, 9, 15);
   roomBulb.light.intensity = roomBulb.base * v;
   // dark edges that swallow the frame: they breathe slowly and rush inward whenever the bulb dies down
@@ -443,7 +479,8 @@ function buildMoonlight() {
 }
 function updateMoonlight(dt) {
   const t = player.time;
-  for (const m of moons) m.light.intensity = m.base * (0.86 + 0.14 * Math.sin(t * 0.25 + m.phase) * Math.sin(t * 0.11 + m.phase * 2));   // clouds drifting past the moon
+  const moonDim = 1 - 0.55 * (1 - Math.min(1, powerF));          // cloud over the moon while the power is out
+  for (const m of moons) m.light.intensity = m.base * moonDim * (0.86 + 0.14 * Math.sin(t * 0.25 + m.phase) * Math.sin(t * 0.11 + m.phase * 2));   // clouds drifting past the moon
   const d = moons.dust; if (!d) return;
   const pos = d.points.geometry.attributes.position, b = d.base;
   for (let i = 0; i < b.length; i += 3) {
@@ -527,16 +564,17 @@ function updateBacklitFog(dt) {
   const breathe = 0.9 + 0.1 * Math.sin(t * 0.35);
   for (const L of fogLayers) {
     L.off += L.drift * dt; L.mat.map.offset.x = L.off;
-    if (L.ground) { L.mat.opacity = 0.05 * breathe; continue; }
+    if (L.ground) { L.mat.opacity = 0.05 * breathe * Math.min(1, powerF); continue; }
     _bv.subVectors(L.m.position, cam);
     const dist = Math.max(_bv.length(), 0.001), facing = Math.abs(_bv.z) / dist;    // edge-on sheets fade out
     const near = Math.min(1, Math.max(0, (dist - 0.8) / 3.2));                      // so you never see a flat card up close
-    L.mat.opacity = L.base * breathe * Math.pow(facing, 0.8) * near;
+    L.mat.opacity = L.base * breathe * Math.pow(facing, 0.8) * near * Math.min(1, powerF);
   }
   for (const f of sils) {
     const u = f.userData; f.userData.body.rotation.z = Math.sin(t * u.sp + u.ph) * 0.018;
   }
-  backlit.spill.intensity = backlit.baseSpill * breathe;
+  backlit.spill.intensity = backlit.baseSpill * breathe * Math.min(1.3, powerF);
+  backlit.glow.material.opacity = 0.8 * Math.min(1.2, powerF);
 }
 
 
@@ -695,6 +733,10 @@ function updateTubes(dt) {
   tubeHold = flicker && tubeClock < tubeLock;
   let buzz = 0;
   for (const T of tubes) {
+    if (powerF < 0.5) {                               // no mains: tubes are dark and silent, their sequences wait
+      T.seq = null; T.pending = null; T.raw = T.mode === 'dead' ? 0 : 0.9; T.next = Math.max(T.next, 3 + Math.random() * 4);   // a stutter in progress is abandoned, not resumed
+      T.lvl = 0; T.mat.color.setRGB(0.08, 0.09, 0.08); T.light.intensity = 0; T.halo.material.opacity = 0; T.diff.material.opacity = 0; continue;
+    }
     if (!flicker) { T.seq = null; T.pending = null; T.raw = T.mode === 'dead' ? 0 : (T.mode === 'bad' ? 0.8 : 0.95); }
     else if (T.pending) { T.delay -= dt; if (T.delay <= 0) beginSeq(T); }
     else if (T.seq) {
@@ -715,7 +757,7 @@ function updateTubes(dt) {
     }
     // fluorescent phosphor: lights instantly, fades quickly
     T.lvl = T.raw > T.lvl ? T.raw : Math.max(T.raw, T.lvl - dt * 12);
-    const v = T.lvl;
+    const v = T.lvl * Math.min(1.2, powerF);
     T.mat.color.setRGB(0.08 + 0.80 * v, 0.09 + 0.91 * v, 0.08 + 0.84 * v);
     T.light.intensity = T.base * v; T.halo.material.opacity = 0.85 * v; T.diff.material.opacity = 0.35 * v; T.diff.material.color.setRGB(0.8, 1.0, 0.86);
     const d = Math.hypot(T.x - player.pos.x, T.z - player.pos.z);
@@ -754,7 +796,7 @@ function updateStrobes(dt) {
   const period = 0.833, ph = (strobeT % period) / period;       // 1.2 Hz per bank (2.4 flashes/s overall)
   for (const s of strobes) {
     const on = s.bank === 'A' ? ph < 0.4 : (ph >= 0.5 && ph < 0.9);   // banks alternate, never together
-    if (tubeHold) s.blocked = true; else if (!on) s.blocked = false;      // after a tube stutter, wait for the bank's next cycle (no extra flash)
+    if (tubeHold || powerQuiet) s.blocked = true; else if (!on) s.blocked = false;      // after a tube stutter, wait for the bank's next cycle (no extra flash)
     s.level += ((strobeOn && on && !s.blocked ? 1 : 0) - s.level) * Math.min(1, dt * 40);
     s.light.intensity = s.base * s.level;
     s.lens.material.color.setRGB(0.18 + 0.82 * s.level, 0.02 + 0.05 * s.level, 0.02 + 0.04 * s.level);
@@ -1252,7 +1294,7 @@ function update(dt) {
   camera.rotation.set(player.pitch + (player.moving ? Math.cos(player.bob * 0.5) * 0.004 : 0), player.yaw, (player.moving ? Math.sin(player.bob * 0.5) * 0.006 : 0));
 
   // --- lamps
-  if (!GAME) { updateRoomBulb(dt); updateStrobes(dt); updateMoonlight(dt); updateBacklitFog(dt); updatePhantoms(dt); updateFlames(dt); updateTubes(dt); }
+  if (!GAME) { updatePower(dt); updateRoomBulb(dt); updateStrobes(dt); updateMoonlight(dt); updateBacklitFog(dt); updatePhantoms(dt); updateFlames(dt); updateTubes(dt); }
   for (const l of flickerLamps) {
     const t = player.time * 9 + l.seed;
     const n = Math.sin(t) * Math.sin(t * 2.7 + 1.3);
@@ -1537,7 +1579,7 @@ async function boot() {
     camera.position.set(cx(START.c), EYE, cz(START.r)); camera.rotation.set(0, START_YAW, 0);
     if (!MANUAL) renderer.setAnimationLoop(frame);
     window.__rnn = {
-      MODE, moons, fogLayers, sils, phantoms, flames, tubes, strobes, toggleStrobe, THREE, renderer, scene, camera, player, enemies, doors, pickups, gate, props, spot, flickerLamps,
+      MODE, moons, fogLayers, sils, phantoms, flames, tubes, strobes, power, get powerF() { return powerF; }, roomBulb: () => roomBulb, toggleStrobe, THREE, renderer, scene, camera, player, enemies, doors, pickups, gate, props, spot, flickerLamps,
       get state() { return state; }, cx, cz, CS, update, collide, findPath, lineOfSight,
       frame: dt => { pollGamepad(dt); if (state !== 'play') updatePadStatus(); update(dt); renderer.render(scene, camera); },
       render: () => renderer.render(scene, camera),
