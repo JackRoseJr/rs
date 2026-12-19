@@ -686,7 +686,8 @@ const flames = [];           // { light, base, ph, kind, ... }
 let lanternPivot = null;
 function buildFlames() {
   const low = isTouch, dot = TX.softDotTexture();
-  const iron = new THREE.MeshStandardMaterial({ color: 0x0b0a09, roughness: 0.6, metalness: 0.6 });
+  // in the empty room the lantern's cage and chain are invisible but still cast the swinging lattice of shadows
+  const iron = params.has('props') ? new THREE.MeshStandardMaterial({ color: 0x0b0a09, roughness: 0.6, metalness: 0.6 }) : new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
   const glowMat = () => new THREE.SpriteMaterial({ map: dot, color: 0xffb060, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, fog: false });
 
   // --- the lantern: an iron cage on a chain from the ceiling. The bars cast a swinging lattice of shadows.
@@ -700,7 +701,7 @@ function buildFlames() {
   bar(0.34, 0.035, 0.34, 0, -0.265, 0);                                                                                // base plate
   const roof = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.16, 4), iron); roof.position.y = 0.33; roof.rotation.y = Math.PI / 4; roof.castShadow = true; lan.add(roof);
   const ring = new THREE.Mesh(new THREE.TorusGeometry(0.05, 0.008, 6, 10), iron); ring.position.y = 0.45; lan.add(ring);
-  const glass = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.46, 0.24), new THREE.MeshBasicMaterial({ color: 0xff9a40, transparent: true, opacity: 0.22, blending: THREE.AdditiveBlending, depthWrite: false, fog: false })); lan.add(glass);
+  const glass = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.46, 0.24), new THREE.MeshBasicMaterial({ color: 0xff9a40, transparent: true, opacity: 0.22, blending: THREE.AdditiveBlending, depthWrite: false, fog: false })); lan.add(glass); if (!params.has('props')) glass.visible = false;
   const flame = new THREE.Mesh(new THREE.SphereGeometry(0.03, 8, 8), new THREE.MeshBasicMaterial({ color: 0xffd890, fog: false })); flame.scale.set(1, 1.9, 1); flame.position.y = -0.08; lan.add(flame);
   const halo = new THREE.Sprite(glowMat()); halo.scale.set(0.9, 0.9, 1); halo.position.y = -0.04; lan.add(halo);
   const ll = new THREE.PointLight(0xff9238, 190, 30, 2); ll.position.y = -0.06;
@@ -711,8 +712,8 @@ function buildFlames() {
 
   // --- the candle: a stub on a saucer on the floor
   const cx0 = 33.5, cz0 = 34.2, cg = new THREE.Group(); cg.position.set(cx0, 0, cz0); scene.add(cg);
-  const saucer = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.085, 0.015, 14), new THREE.MeshStandardMaterial({ color: 0x6b6258, roughness: 0.7 })); saucer.position.y = 0.0075; saucer.receiveShadow = true; cg.add(saucer);
-  const wax = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.034, 0.14, 10), new THREE.MeshStandardMaterial({ color: 0xd8cdb4, roughness: 0.6 })); wax.position.y = 0.085; wax.castShadow = true; cg.add(wax);
+  const saucer = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.085, 0.015, 14), new THREE.MeshStandardMaterial({ color: 0x6b6258, roughness: 0.7 })); saucer.position.y = 0.0075; saucer.receiveShadow = true; cg.add(saucer); furn.push(saucer);
+  const wax = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.034, 0.14, 10), new THREE.MeshStandardMaterial({ color: 0xd8cdb4, roughness: 0.6 })); wax.position.y = 0.085; wax.castShadow = true; cg.add(wax); furn.push(wax);
   const cflame = new THREE.Mesh(new THREE.SphereGeometry(0.013, 8, 8), new THREE.MeshBasicMaterial({ color: 0xffe0a0, fog: false })); cflame.scale.set(1, 2.4, 1); cflame.position.y = 0.19; cg.add(cflame);
   const chalo = new THREE.Sprite(glowMat()); chalo.scale.set(0.38, 0.38, 1); chalo.position.y = 0.19; cg.add(chalo);
   const cl = new THREE.PointLight(0xff8a2e, 36, 16, 2); cl.position.set(0, 0.21, 0);
@@ -1099,7 +1100,8 @@ function buildRoomProps() {
     // The room is empty: every object is gone, and only the lighting, effects and the shadows stay (a few shadows now fall
     // from invisible copies, so they keep lagging and wandering with nothing there to cast them).
     for (const o of furn) o.visible = false;
-    const kept = props.filter(b => b.keep); props.length = 0; props.push(...kept);
+    for (const f of sils) f.visible = false;      // the figures standing in the fog
+    props.length = 0;                             // nothing left to bump into
   }
 }
 

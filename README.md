@@ -31,7 +31,7 @@ Tips: the neighbours hate light (a flashlight beam slows them), but a lit torch 
 
 ## The empty room
 
-The default room has no objects in it: no crates, chair, statue, rug or bookshelves, and nothing to collide with except the walls and a few fixed light fittings. Everything that is light or look stays: the bulb, strobes, moonlight, fog, candle and lantern, fluorescent tubes, blackouts, sickly colours, shadows that wander or lag, and all the post-processing. Some shadows now fall from invisible casters, so they move with nothing there to cast them. Add `?props` to bring the furniture back.
+The default room has no objects in it: no crates, chair, statue, rug, bookshelves, fog figures, candle stub or lantern cage, and nothing to collide with except the walls. Everything that is light or look stays: the bulb, strobes, moonlight, fog, the candle's and lantern's flames (the lantern cage is invisible but still throws its lattice of shadows), fluorescent tubes, blackouts, sickly colours, shadows that wander or lag, and all the post-processing. Some shadows now fall from invisible casters, so they move with nothing there to cast them. Add `?props` to bring the furniture back.
 
 ## Colour and post-processing
 
