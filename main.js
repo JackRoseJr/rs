@@ -74,7 +74,7 @@ const canvas = $('view');
 const el = {
   hud: $('hud'), objective: $('objective'), badge: $('badge'), prompt: $('prompt'), toast: $('toast'),
   health: $('b-health'), stamina: $('b-stamina'), battery: $('b-battery'), keys: $('keys'),
-  hurt: $('hurt'), flash: $('flash'), screen: $('screen'), go: $('go'), status: $('status'),
+  vignette: $('vignette'), hurt: $('hurt'), flash: $('flash'), screen: $('screen'), go: $('go'), status: $('status'),
   touch: $('touch'), grain: $('grain'), padstatus: $('padstatus'),
 };
 el.grain.style.backgroundImage = `url(${TX.noiseDataURL()})`;
@@ -327,6 +327,13 @@ function updateRoomBulb(dt) {
   }
   const v = Math.max(0, flk.level);
   roomBulb.light.intensity = roomBulb.base * v;
+  // dark edges that swallow the frame: they breathe slowly and rush inward whenever the bulb dies down
+  const inner = Math.max(2, (0.17 + Math.sin(flk.t * 0.55) * 0.035 - (1 - Math.min(1, v)) * 0.15) * 100);
+  const q = Math.round(inner * 2) / 2;
+  if (q !== flk.vig) {
+    flk.vig = q;
+    el.vignette.style.background = `radial-gradient(ellipse at center, rgba(0,0,0,0) ${q}%, rgba(0,0,0,.55) ${q + 22}%, rgba(0,0,0,.97) ${q + 46}%, #000 ${q + 58}%)`;
+  }
   roomBulb.bulb.material.color.setRGB(Math.max(0.03, v), Math.max(0.025, v * 0.82), Math.max(0.02, v * 0.6));
   if (statueLight) {
     statueLight.light.intensity = statueLight.base * v;
