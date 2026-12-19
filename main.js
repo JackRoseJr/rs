@@ -309,6 +309,33 @@ function buildWorld() {
 
 // ---------------------------------------------------------------- the flickering bulb
 const flk = { t: 0, next: 2.5, burst: 0, stutter: 0, lvl: 1, dark: 0, level: 1 };
+
+// Lights that fail as you approach: dim and tense up as you close in, sputter and die when you get near,
+// stay dead while you linger, then crackle back to life once you've backed away.
+function proximityFail(fx, dist, dt, dieR, reviveR) {
+  let m = 1;
+  switch (fx.state) {
+    case 'on':
+      m = dist < dieR * 1.9 ? Math.max(0.5, Math.min(1, 0.5 + 0.5 * (dist - dieR) / (dieR * 0.9))) : 1;
+      if (dist < dieR) { fx.state = 'failing'; fx.t = 0.5 + Math.random() * 0.7; AU.zap(); }
+      break;
+    case 'failing':
+      fx.t -= dt; m = Math.random() < 0.5 ? 0 : 0.25 + Math.random() * 0.9;
+      if (fx.t <= 0) fx.state = 'dead';
+      break;
+    case 'dead':
+      m = 0;
+      if (dist > reviveR) { fx.state = 'reviving'; fx.t = 1 + Math.random() * 1.6; }
+      break;
+    case 'reviving':
+      fx.t -= dt; m = (fx.t < 0.8 && Math.random() < 0.55) ? 0.2 + Math.random() * 0.8 : 0;
+      if (dist < dieR) fx.state = 'dead';
+      else if (fx.t <= 0) { fx.state = 'on'; AU.click(); }
+      break;
+  }
+  return m;
+}
+
 function updateRoomBulb(dt) {
   if (!roomBulb) return;
   flk.t += dt;
@@ -325,7 +352,8 @@ function updateRoomBulb(dt) {
     flk.level = 0.8 + 0.13 * Math.sin(flk.t * 41) * Math.sin(flk.t * 9.7) + (Math.random() - 0.5) * 0.07 - (Math.sin(flk.t * 0.9) > 0.92 ? 0.35 : 0);
     if (flk.next <= 0) { flk.burst = 0.25 + Math.random() * 1.2; flk.next = 2 + Math.random() * 6; }
   }
-  const v = Math.max(0, flk.level);
+  const base = Math.max(0, flk.level);
+  const v = base * proximityFail(roomBulb.fx, Math.hypot(player.pos.x - roomBulb.x, player.pos.z - roomBulb.z), dt, 9, 15);
   roomBulb.light.intensity = roomBulb.base * v;
   // dark edges that swallow the frame: they breathe slowly and rush inward whenever the bulb dies down
   const inner = Math.max(2, (0.17 + Math.sin(flk.t * 0.55) * 0.035 - (1 - Math.min(1, v)) * 0.15) * 100);
@@ -336,8 +364,9 @@ function updateRoomBulb(dt) {
   }
   roomBulb.bulb.material.color.setRGB(Math.max(0.03, v), Math.max(0.025, v * 0.82), Math.max(0.02, v * 0.6));
   if (statueLight) {
-    statueLight.light.intensity = statueLight.base * v;
-    statueLight.lens.material.color.setRGB(Math.max(0.02, v * 0.86), Math.max(0.025, v * 0.9), Math.max(0.03, v));
+    const vs = base * proximityFail(statueLight.fx, Math.hypot(player.pos.x - statueLight.x, player.pos.z - statueLight.z), dt, 6.5, 12);
+    statueLight.light.intensity = statueLight.base * vs;
+    statueLight.lens.material.color.setRGB(Math.max(0.02, vs * 0.86), Math.max(0.025, vs * 0.9), Math.max(0.03, vs));
   }
   AU.setHum(v);
 }
@@ -404,7 +433,7 @@ function buildStatue(x, z) {
   up.position.set(x, 0.24, z + 2.7); up.target.position.set(x, 2.35, z);
   up.castShadow = true; up.shadow.mapSize.set(1024, 1024); up.shadow.camera.near = 0.2; up.shadow.camera.far = 12; up.shadow.bias = -0.0005;
   scene.add(up, up.target);
-  statueLight = { light: up, lens, base: 170 };
+  statueLight = { light: up, lens, base: 170, x, z: z + 2.7, fx: { state: 'on', t: 0 } };
   props.push({ x0: x - 0.2, z0: z + 2.5, x1: x + 0.2, z1: z + 2.9 });
 }
 
@@ -429,7 +458,7 @@ function buildRoomProps() {
   light.castShadow = true; light.shadow.mapSize.set(1024, 1024);
   light.shadow.camera.near = 0.3; light.shadow.camera.far = 42; light.shadow.bias = -0.0006;
   scene.add(bulb, cord, light);
-  roomBulb = { light, bulb, base: 520 };
+  roomBulb = { light, bulb, base: 520, x: mid, z: mid, fx: { state: 'on', t: 0 } };
 
   // a stone statue at the far (north) end, lit from below, facing the room
   buildStatue(mid, 8);

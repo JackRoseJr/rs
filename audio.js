@@ -141,3 +141,9 @@ export function win() {
 export function lose() {
   tone({ type: 'sawtooth', f0: 220, f1: 40, dur: 2.2, peak: 0.22, lp: 600, a: 0.05 });
 }
+
+export function zap() {
+  burst({ dur: 0.18, f0: 6000, f1: 700, q: 1.2, peak: 0.45, type: 'highpass', a: 0.002 });
+  tone({ type: 'square', f0: 900, f1: 60, dur: 0.25, peak: 0.12, lp: 2500, a: 0.002 });
+  tone({ type: 'sine', f0: 60, f1: 30, dur: 0.5, peak: 0.25, a: 0.01, delay: 0.05 });
+}
