@@ -1,5 +1,5 @@
 // Fully procedural audio: no sound files. Everything is synthesised with Web Audio.
-let ctx = null, master = null, noiseBuf = null, drone = null, hum = null, buzz = null;
+let ctx = null, master = null, noiseBuf = null, drone = null, hum = null, buzz = null, rain = null, flies = null;
 
 function ok() { return !!ctx; }
 
@@ -46,6 +46,53 @@ export function initAudio() {
   const ns = ctx.createBufferSource(); ns.buffer = noiseBuf; ns.loop = true;
   const nh = ctx.createBiquadFilter(); nh.type = 'highpass'; nh.frequency.value = 5200; const ng = ctx.createGain(); ng.gain.value = 0.12;
   ns.connect(nh); nh.connect(ng); ng.connect(buzz); ns.start();
+
+  // Rain on a roof: broadband noise, rolled off at both ends (see setRain)
+  rain = ctx.createGain(); rain.gain.value = 0; rain.connect(master);
+  const rs = ctx.createBufferSource(); rs.buffer = noiseBuf; rs.loop = true;
+  const rh = ctx.createBiquadFilter(); rh.type = 'highpass'; rh.frequency.value = 1400;
+  const rl = ctx.createBiquadFilter(); rl.type = 'lowpass'; rl.frequency.value = 7500;
+  rs.connect(rh); rh.connect(rl); rl.connect(rain); rs.start();
+
+  // A swarm of flies: a few detuned wobbling saws through a band-pass (see setFlies)
+  flies = ctx.createGain(); flies.gain.value = 0; flies.connect(master);
+  const ff = ctx.createBiquadFilter(); ff.type = 'bandpass'; ff.frequency.value = 520; ff.Q.value = 2.5; ff.connect(flies);
+  [148, 163, 177, 191].forEach((f, i) => {
+    const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f;
+    const lf = ctx.createOscillator(); lf.frequency.value = 3 + i * 1.7; const lg = ctx.createGain(); lg.gain.value = 22; lf.connect(lg); lg.connect(o.frequency); lf.start();
+    const g = ctx.createGain(); g.gain.value = 0.25; o.connect(g); g.connect(ff); o.start();
+  });
+}
+export function setRain(level) {
+  if (!rain || !ctx) return;
+  rain.gain.setTargetAtTime(0.075 * Math.max(0, Math.min(2, level)), ctx.currentTime, 0.3);
+}
+export function setFlies(level) {
+  if (!flies || !ctx) return;
+  flies.gain.setTargetAtTime(0.06 * Math.max(0, Math.min(1.5, level)), ctx.currentTime, 0.2);
+}
+// a drop landing in a puddle: a short sine ping dropping in pitch, a tick of noise
+export function drip(vol = 0.5, p = 0) {
+  const f = 900 + Math.random() * 700;
+  tone({ type: 'sine', f0: f, f1: f * 0.45, dur: 0.12, peak: 0.16 * vol, a: 0.002, p });
+  burst({ dur: 0.03, f0: 4200, f1: 2200, q: 1.5, peak: 0.07 * vol, type: 'highpass', a: 0.001, p });
+}
+export function caw(vol = 0.5, p = 0) {
+  const f = 520 + Math.random() * 120;
+  tone({ type: 'sawtooth', f0: f, f1: f * 0.62, dur: 0.28, peak: 0.1 * vol, lp: 1700, a: 0.02, p });
+  tone({ type: 'sawtooth', f0: f * 1.02, f1: f * 0.6, dur: 0.24, peak: 0.07 * vol, lp: 1500, a: 0.02, delay: 0.3, p });
+}
+export function wingFlap(vol = 0.5) {
+  for (let i = 0; i < 4; i++) burst({ dur: 0.07, f0: 700, f1: 260, q: 0.8, peak: 0.16 * vol, type: 'lowpass', a: 0.01, delay: i * 0.1 });
+}
+export function clank(vol = 0.5, p = 0) {
+  tone({ type: 'square', f0: 640, f1: 410, dur: 0.12, peak: 0.07 * vol, lp: 2600, a: 0.001, p });
+  tone({ type: 'sine', f0: 1180, f1: 1000, dur: 0.4, peak: 0.05 * vol, a: 0.001, p });
+}
+// a wooden knock / thump from something else in the house
+export function thump(vol = 0.5, p = 0) {
+  tone({ type: 'sine', f0: 95, f1: 40, dur: 0.18, peak: 0.4 * vol, a: 0.002, p });
+  burst({ dur: 0.08, f0: 500, f1: 150, q: 0.8, peak: 0.2 * vol, type: 'lowpass', a: 0.002, p });
 }
 export function setBuzz(level) {
   if (!buzz || !ctx) return;

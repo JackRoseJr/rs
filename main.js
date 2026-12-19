@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import * as AU from './audio.js';
 import * as TX from './textures.js';
 import { createFX, FX_LIST } from './fx.js';
+import { createDress } from './dress.js';
 
 /* =====================================================================
    RESIDENT NOT NICE: an original first-person survival-horror game.
@@ -150,7 +151,14 @@ function buildScene() {
   camera.add(spot); camera.add(spot.target);
 
   buildWorld();
-  if (!GAME) buildRoomProps();
+  if (!GAME) {
+    buildRoomProps();
+    if (!params.has('nodress')) {
+      try {
+        dress = createDress({ THREE, scene, camera, player, params, isTouch, WH, AU, TX, getBulb: () => roomBulb, getBulbLevel: () => roomBulb ? roomBulb.light.intensity / roomBulb.base : 0, strobeOk: () => strobeOn, holdFlashes, flashQuiet });
+      } catch (e) { console.error('environment layer failed to build', e); dress = null; }
+    }
+  }
   buildPickups();
   buildEnemies();
 }
@@ -349,6 +357,7 @@ function updatePower(dt) {
 
 
 // ---------------------------------------------------------------- colour + post-processing (see fx.js)
+let dress = null;           // environment layer (dress.js): mist, rain, mirrors, doors, wings...
 let fx = null, fxDanger = 0, fxBlood = 0;
 const FX_KEY = 'rnn_fx_v1';
 function loadFxPrefs() { try { return JSON.parse(localStorage.getItem(FX_KEY) || '{}') || {}; } catch (e) { return {}; } }
@@ -395,6 +404,7 @@ function updateFx(dt) {
     for (const f of sils) target = Math.max(target, 0.85 * (1 - Math.min(1, Math.hypot(f.position.x - player.pos.x, f.position.z - player.pos.z) / 6)));
     for (const P of shadowProxies) if (P.kind === 'statue') target = Math.max(target, 0.7 * P.off / 2.2);
     if (power.state === 'out') target = Math.max(target, 0.6);
+    if (dress) target = Math.max(target, dress.danger);
   }
   if (params.has('danger')) target = parseFloat(params.get('danger')) || 0;
   fxDanger += (target - fxDanger) * Math.min(1, dt * (target > fxDanger ? 1.6 : 0.5));
@@ -812,7 +822,7 @@ function updateTubes(dt) {
       }
     } else {
       T.next -= dt;
-      if (T.next <= 0 && tubeClock >= tubeLock) {
+      if (T.next <= 0 && tubeClock >= tubeLock && extHold <= 0) {
         if (T.mode === 'dead') startSeq(T, 'tryDead', 0);
         else if (T.mode === 'bad' && Math.random() < 0.18) { T.final = 1; startSeq(T, 'start', 1); }
         else startSeq(T, T.mode === 'bad' && Math.random() < 0.5 ? 'dip3' : 'dip2', T.mode === 'bad' ? 0.88 : 0.97);
@@ -963,12 +973,15 @@ function buildStrobes() {
     strobes.push({ bank, light, lens, base: 520, level: 0 });
   }
 }
+let extHold = 0;                                                 // other systems (lightning) ask the flashing lights to go quiet
+function holdFlashes(sec) { extHold = Math.max(extHold, sec); }
+function flashQuiet() { return !tubeHold && extHold <= 0 && !powerQuiet && strobes.every(s => s.level < 0.05) && tubes.every(T => !T.seq && !T.pending); }
 function updateStrobes(dt) {
-  strobeT += dt;
+  strobeT += dt; extHold = Math.max(0, extHold - dt);
   const period = 0.833, ph = (strobeT % period) / period;       // 1.2 Hz per bank (2.4 flashes/s overall)
   for (const s of strobes) {
     const on = s.bank === 'A' ? ph < 0.4 : (ph >= 0.5 && ph < 0.9);   // banks alternate, never together
-    if (tubeHold || powerQuiet) s.blocked = true; else if (!on) s.blocked = false;      // after a tube stutter, wait for the bank's next cycle (no extra flash)
+    if (tubeHold || powerQuiet || extHold > 0) s.blocked = true; else if (!on) s.blocked = false;      // after a tube stutter, wait for the bank's next cycle (no extra flash)
     s.level += ((strobeOn && on && !s.blocked ? 1 : 0) - s.level) * Math.min(1, dt * 40);
     s.light.intensity = s.base * s.level;
     s.lens.material.color.setRGB(0.18 + 0.82 * s.level, 0.02 + 0.05 * s.level, 0.02 + 0.04 * s.level);
@@ -1066,7 +1079,7 @@ function buildRoomProps() {
   light.castShadow = true; light.shadow.mapSize.set(1024, 1024);
   light.shadow.camera.near = 0.3; light.shadow.camera.far = 42; light.shadow.bias = -0.0006;
   scene.add(bulb, cord, light);
-  roomBulb = { light, bulb, base: 520, x: mid, z: mid, fx: { state: 'on', t: 0 } };
+  roomBulb = { light, bulb, cord, base: 520, x: mid, z: mid, fx: { state: 'on', t: 0 } };
 
   buildStrobes();
   buildMoonlight();
@@ -1226,6 +1239,7 @@ function pushAABB(p, rad, x0, z0, x1, z1) {
   }
 }
 function collide(p, rad) {
+  if (dress && p.x > COLS * CS + 6) { dress.collide(p, rad); return; }     // out in the side wings: only their own walls count
   for (let pass = 0; pass < 2; pass++) {
     const c0 = Math.floor(p.x / CS), r0 = Math.floor(p.z / CS);
     for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) {
@@ -1233,6 +1247,7 @@ function collide(p, rad) {
       if (solidCell(c, r)) pushAABB(p, rad, c * CS, r * CS, (c + 1) * CS, (r + 1) * CS);
     }
     for (const b of props) pushAABB(p, rad, b.x0, b.z0, b.x1, b.z1);
+    if (dress) dress.collide(p, rad);
   }
 }
 function lineOfSight(a, b) {
@@ -1476,7 +1491,7 @@ function update(dt) {
 
   // --- lamps
   updateFx(dt);
-  if (!GAME) { updatePower(dt); updateRoomBulb(dt); updateStrobes(dt); updateMoonlight(dt); updateBacklitFog(dt); updatePhantoms(dt); updateFlames(dt); updateTubes(dt); updateSickLights(dt); updateShadowProxies(dt); }
+  if (!GAME) { updatePower(dt); updateRoomBulb(dt); updateStrobes(dt); updateMoonlight(dt); updateBacklitFog(dt); updatePhantoms(dt); updateFlames(dt); updateTubes(dt); updateSickLights(dt); updateShadowProxies(dt); if (dress) dress.update(dt); }
   for (const l of flickerLamps) {
     const t = player.time * 9 + l.seed;
     const n = Math.sin(t) * Math.sin(t * 2.7 + 1.3);
@@ -1763,7 +1778,7 @@ async function boot() {
     camera.position.set(cx(START.c), EYE, cz(START.r)); camera.rotation.set(0, START_YAW, 0);
     if (!MANUAL) renderer.setAnimationLoop(frame);
     window.__rnn = {
-      MODE, moons, fogLayers, sils, phantoms, flames, tubes, strobes, shadowProxies, sodium: () => sodium, power, get powerF() { return powerF; }, roomBulb: () => roomBulb, toggleStrobe, THREE, renderer, scene, camera, player, enemies, doors, pickups, gate, props, spot, flickerLamps,
+      MODE, moons, fogLayers, sils, phantoms, flames, tubes, strobes, shadowProxies, sodium: () => sodium, power, get powerF() { return powerF; }, roomBulb: () => roomBulb, toggleStrobe, get dress() { return dress; }, THREE, renderer, scene, camera, player, enemies, doors, pickups, gate, props, spot, flickerLamps,
       get state() { return state; }, cx, cz, CS, update, collide, findPath, lineOfSight,
       frame: dt => { pollGamepad(dt); if (state !== 'play') updatePadStatus(); update(dt); drawScene(); },
       render: () => drawScene(), fxState: () => ({ fx, fxDanger, fxBlood }),
