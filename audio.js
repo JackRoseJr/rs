@@ -1,0 +1,134 @@
+// Fully procedural audio: no sound files. Everything is synthesised with Web Audio.
+let ctx = null, master = null, noiseBuf = null, drone = null;
+
+function ok() { return !!ctx; }
+
+export function initAudio() {
+  if (ctx) { if (ctx.state === 'suspended') ctx.resume(); return; }
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return;
+  ctx = new AC();
+  master = ctx.createGain();
+  master.gain.value = 0.85;
+  master.connect(ctx.destination);
+
+  noiseBuf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
+  const d = noiseBuf.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+
+  // Ambient drone: detuned low saws + sub sine through a slowly moving low-pass.
+  drone = ctx.createGain();
+  drone.gain.value = 0;
+  drone.connect(master);
+  const lp = ctx.createBiquadFilter();
+  lp.type = 'lowpass';
+  lp.frequency.value = 240;
+  lp.connect(drone);
+  [[43.65, 'sawtooth', 0.22], [44.3, 'sawtooth', 0.22], [65.4, 'sine', 0.18], [87.3, 'triangle', 0.08]].forEach(([f, type, g]) => {
+    const o = ctx.createOscillator(); o.type = type; o.frequency.value = f;
+    const gn = ctx.createGain(); gn.gain.value = g;
+    o.connect(gn); gn.connect(lp); o.start();
+  });
+  const lfo = ctx.createOscillator(); lfo.frequency.value = 0.06;
+  const lg = ctx.createGain(); lg.gain.value = 130;
+  lfo.connect(lg); lg.connect(lp.frequency); lfo.start();
+  drone.gain.linearRampToValueAtTime(0.32, ctx.currentTime + 5);
+}
+
+export function suspendAudio() { if (ctx && ctx.state === 'running') ctx.suspend(); }
+export function resumeAudio() { if (ctx && ctx.state === 'suspended') ctx.resume(); }
+
+function pan(p) {
+  if (!ctx.createStereoPanner) return null;
+  const s = ctx.createStereoPanner(); s.pan.value = Math.max(-1, Math.min(1, p)); return s;
+}
+
+function chain(nodes) {
+  for (let i = 0; i < nodes.length - 1; i++) nodes[i].connect(nodes[i + 1]);
+  return nodes[0];
+}
+
+function tone({ type = 'sine', f0 = 440, f1 = f0, dur = 0.3, peak = 0.3, a = 0.005, lp = 0, p = 0, delay = 0 }) {
+  if (!ok()) return;
+  const t = ctx.currentTime + delay;
+  const o = ctx.createOscillator(); o.type = type;
+  o.frequency.setValueAtTime(f0, t);
+  o.frequency.exponentialRampToValueAtTime(Math.max(1, f1), t + dur);
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(peak, t + a);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  const nodes = [o, g];
+  if (lp) { const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = lp; nodes.push(f); }
+  const pn = pan(p); if (pn) nodes.push(pn);
+  nodes.push(master);
+  chain(nodes);
+  o.start(t); o.stop(t + dur + 0.05);
+}
+
+function burst({ dur = 0.12, f0 = 800, f1 = f0, q = 1, peak = 0.3, type = 'bandpass', a = 0.004, p = 0, delay = 0 }) {
+  if (!ok()) return;
+  const t = ctx.currentTime + delay;
+  const s = ctx.createBufferSource(); s.buffer = noiseBuf;
+  s.loop = true;
+  const f = ctx.createBiquadFilter(); f.type = type; f.Q.value = q;
+  f.frequency.setValueAtTime(f0, t);
+  f.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(peak, t + a);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  const nodes = [s, f, g];
+  const pn = pan(p); if (pn) nodes.push(pn);
+  nodes.push(master);
+  chain(nodes);
+  s.start(t, Math.random()); s.stop(t + dur + 0.05);
+}
+
+export function footstep(run) {
+  burst({ dur: 0.09, f0: run ? 420 : 300, f1: 140, q: 0.9, peak: run ? 0.32 : 0.18, type: 'lowpass' });
+  tone({ type: 'sine', f0: 90, f1: 45, dur: 0.08, peak: run ? 0.22 : 0.12 });
+}
+export function doorCreak(open = true) {
+  burst({ dur: 0.9, f0: open ? 300 : 700, f1: open ? 900 : 260, q: 9, peak: 0.12, type: 'bandpass', a: 0.1 });
+  tone({ type: 'sawtooth', f0: open ? 110 : 190, f1: open ? 210 : 90, dur: 0.8, peak: 0.05, lp: 500, a: 0.15 });
+}
+export function pickup() {
+  [880, 1318.5, 1760].forEach((f, i) => tone({ type: 'sine', f0: f, dur: 0.5, peak: 0.16, delay: i * 0.07 }));
+}
+export function keyPickup() {
+  [523.3, 784, 1046.5, 1568].forEach((f, i) => tone({ type: 'triangle', f0: f, dur: 0.9, peak: 0.16, delay: i * 0.1 }));
+  tone({ type: 'sine', f0: 130, dur: 1.4, peak: 0.2, a: 0.05 });
+}
+export function click() { burst({ dur: 0.03, f0: 2400, q: 3, peak: 0.2, type: 'highpass' }); }
+export function hurt() {
+  burst({ dur: 0.35, f0: 600, f1: 90, q: 0.7, peak: 0.55, type: 'lowpass' });
+  tone({ type: 'sawtooth', f0: 160, f1: 40, dur: 0.4, peak: 0.3, lp: 400 });
+}
+export function stinger() {
+  tone({ type: 'sawtooth', f0: 466, f1: 440, dur: 1.1, peak: 0.12, lp: 1800, a: 0.01 });
+  tone({ type: 'sawtooth', f0: 493, f1: 466, dur: 1.1, peak: 0.12, lp: 1800, a: 0.01 });
+  tone({ type: 'square', f0: 70, f1: 35, dur: 0.9, peak: 0.18, lp: 300 });
+  burst({ dur: 0.7, f0: 3000, f1: 400, q: 1.5, peak: 0.25, type: 'bandpass' });
+}
+export function growl(gain = 0.5, p = 0) {
+  tone({ type: 'sawtooth', f0: 82, f1: 48, dur: 1.2, peak: 0.28 * gain, lp: 380, a: 0.2, p });
+  burst({ dur: 1.0, f0: 300, f1: 140, q: 2, peak: 0.16 * gain, type: 'bandpass', a: 0.2, p });
+}
+export function heartbeat(strength = 1) {
+  tone({ type: 'sine', f0: 62, f1: 38, dur: 0.16, peak: 0.55 * strength, a: 0.01 });
+  tone({ type: 'sine', f0: 56, f1: 34, dur: 0.18, peak: 0.4 * strength, a: 0.01, delay: 0.2 });
+}
+export function gateOpen() {
+  burst({ dur: 2.2, f0: 120, f1: 380, q: 6, peak: 0.25, type: 'bandpass', a: 0.2 });
+  tone({ type: 'square', f0: 55, f1: 80, dur: 2.2, peak: 0.1, lp: 260, a: 0.2 });
+}
+export function thunder() {
+  burst({ dur: 3.2, f0: 220, f1: 40, q: 0.6, peak: 0.5, type: 'lowpass', a: 0.25 });
+}
+export function win() {
+  [392, 523.3, 659.3, 784, 1046.5].forEach((f, i) => tone({ type: 'triangle', f0: f, dur: 1.6, peak: 0.14, delay: i * 0.18 }));
+}
+export function lose() {
+  tone({ type: 'sawtooth', f0: 220, f1: 40, dur: 2.2, peak: 0.22, lp: 600, a: 0.05 });
+}

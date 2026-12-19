@@ -1,0 +1,48 @@
+# Resident Not Nice
+
+An original first-person survival-horror game that runs in the browser. You've just moved into Hollowgate Manor. The neighbours are not nice, and not human.
+
+Built with **Three.js** using the **WebGPU renderer** (`WebGPURenderer`). On browsers without WebGPU it falls back to WebGL2 automatically. The badge in the top-right corner shows which backend is active.
+
+## Play
+
+Find the three brass keys, stay out of the dark, and reach the front gate.
+
+| Key | Action |
+| --- | --- |
+| WASD | Move |
+| Mouse | Look |
+| Shift | Run (loud: the neighbours hear it) |
+| E | Open / close doors |
+| F | Flashlight |
+| Esc | Pause |
+
+Touch devices get an on-screen stick, look area, USE / LIGHT / RUN buttons.
+
+Tips: the neighbours hate light (a flashlight beam slows them), but a lit torch also lets them see you from far away. Batteries and medkits are scattered around the house.
+
+## Run locally
+
+ES modules need a web server (opening `index.html` from disk will not work):
+
+```
+python3 -m http.server 8000
+```
+
+then open http://localhost:8000. WebGPU needs a recent Chrome, Edge, Safari or Firefox. Add `?webgl` to the URL to force the WebGL2 backend.
+
+## Publish on GitHub Pages
+
+Push this folder to the repo, then in **Settings > Pages** choose the `main` branch, root folder. No build step: Three.js is vendored in `vendor/`.
+
+## Files
+
+- `index.html`, `style.css`: page, HUD, menus
+- `main.js`: renderer, map, player, enemies, game loop
+- `textures.js`: procedural textures (no image files)
+- `audio.js`: procedural sound (no audio files)
+- `vendor/`: Three.js r187 (`three.webgpu.js`, `three.core.js`, `three.tsl.js`) and its MIT license
+
+## Test hooks
+
+`?debug` skips pointer lock and `?manual` turns off the automatic render loop. `window.__rnn` exposes the game state for scripted tests.
