@@ -137,3 +137,75 @@ export function noiseDataURL() {
   g.putImageData(id, 0, 0);
   return c.toDataURL();
 }
+
+// ---- moonlit windows ----------------------------------------------------------------------
+// kind: 'blinds' | 'ragged' (blinds with missing / bent slats) | 'broken' (smashed glass)
+function paintSlats(g, w, h, kind, R, light) {
+  const n = 14, bh = h / n;
+  for (let i = 0; i < n; i++) {
+    const y = i * bh;
+    const missing = kind === 'ragged' && (i === 3 || i === 4 || i === 9 || (i === 6 && R() < 2));
+    const bent = kind === 'ragged' && (i === 6 || i === 11);
+    if (light) {   // white = light passes through the gap between slats
+      g.fillStyle = '#fff';
+      if (missing) g.fillRect(0, y, w, bh);
+      else if (bent) { g.beginPath(); g.moveTo(0, y + bh * 0.2); g.lineTo(w, y + bh * 0.62); g.lineTo(w, y + bh * 0.98); g.lineTo(0, y + bh * 0.56); g.closePath(); g.fill(); }
+      else g.fillRect(0, y + bh * 0.52, w, bh * 0.38);
+    } else {       // dark slat that you see from inside
+      if (missing) continue;
+      g.fillStyle = '#12151c';
+      if (bent) { g.beginPath(); g.moveTo(0, y); g.lineTo(w, y + bh * 0.4); g.lineTo(w, y + bh * 0.9); g.lineTo(0, y + bh * 0.5); g.closePath(); g.fill(); }
+      else g.fillRect(0, y + bh * 0.05, w, bh * 0.52);
+      g.fillStyle = 'rgba(150,170,220,.25)'; g.fillRect(0, y + bh * 0.05, w, 1.5);
+    }
+  }
+}
+function paintBroken(g, w, h, R, light) {
+  const cx = w * 0.5, cy = h * 0.46;
+  if (light) {
+    g.fillStyle = '#fff';
+    g.beginPath(); g.moveTo(w * 0.1, h * 0.12);
+    const pts = 14;
+    for (let i = 0; i <= pts; i++) { const a = Math.PI * 2 * i / pts, r = (0.36 + R() * 0.16) * w; g.lineTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r * 1.05); }
+    g.closePath(); g.fill();
+    g.fillStyle = '#000';                                   // jagged shards hanging in the frame + crack lines
+    for (let i = 0; i < 9; i++) { const a = R() * 6.28, r = 0.18 + R() * 0.18; g.beginPath(); g.moveTo(cx + Math.cos(a) * r * w, cy + Math.sin(a) * r * h); g.lineTo(cx + Math.cos(a + 0.35) * (r + 0.12) * w, cy + Math.sin(a + 0.35) * (r + 0.12) * h); g.lineTo(cx + Math.cos(a - 0.2) * (r + 0.1) * w, cy + Math.sin(a - 0.2) * (r + 0.1) * h); g.fill(); }
+    g.strokeStyle = '#000'; g.lineWidth = 3;
+    for (let i = 0; i < 11; i++) { const a = R() * 6.28; g.beginPath(); g.moveTo(cx, cy); g.lineTo(cx + Math.cos(a) * w * 0.5, cy + Math.sin(a) * h * 0.5); g.stroke(); }
+  } else {
+    g.fillStyle = 'rgba(140,165,225,.55)';                  // remaining glass at the edges
+    for (let i = 0; i < 12; i++) { const a = R() * 6.28, r = 0.38 + R() * 0.12; g.beginPath(); g.moveTo(cx + Math.cos(a) * r * w, cy + Math.sin(a) * r * h); g.lineTo(cx + Math.cos(a + 0.5) * (r + 0.2) * w, cy + Math.sin(a + 0.5) * (r + 0.2) * h); g.lineTo(cx + Math.cos(a - 0.4) * (r + 0.25) * w, cy + Math.sin(a - 0.4) * (r + 0.25) * h); g.fill(); }
+    g.strokeStyle = 'rgba(210,225,255,.7)'; g.lineWidth = 1.5;
+    for (let i = 0; i < 11; i++) { const a = R() * 6.28; g.beginPath(); g.moveTo(cx, cy); g.lineTo(cx + Math.cos(a) * w * 0.5, cy + Math.sin(a) * h * 0.5); g.stroke(); }
+  }
+}
+// What you see on the wall: night sky glow, then slats / glass shards on top.
+export function windowViewTexture(kind, seed) {
+  const cv = document.createElement('canvas'); cv.width = cv.height = 256;
+  const g = cv.getContext('2d'), R = mulberry(seed);
+  const sky = g.createLinearGradient(0, 0, 0, 256); sky.addColorStop(0, '#16213f'); sky.addColorStop(1, '#3a5088');
+  g.fillStyle = sky; g.fillRect(0, 0, 256, 256);
+  const moon = g.createRadialGradient(176, 64, 0, 176, 64, 90); moon.addColorStop(0, 'rgba(235,242,255,.95)'); moon.addColorStop(0.15, 'rgba(180,200,255,.6)'); moon.addColorStop(1, 'rgba(120,150,230,0)');
+  g.fillStyle = moon; g.fillRect(0, 0, 256, 256);
+  if (kind === 'broken') paintBroken(g, 256, 256, R, false); else paintSlats(g, 256, 256, kind, R, false);
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+// What the light projects (gobo): white passes, black blocks.
+export function moonGoboTexture(kind, seed) {
+  const cv = document.createElement('canvas'); cv.width = cv.height = 256;
+  const g = cv.getContext('2d'), R = mulberry(seed);
+  g.fillStyle = '#000'; g.fillRect(0, 0, 256, 256);
+  if (kind === 'broken') paintBroken(g, 256, 256, R, true); else paintSlats(g, 256, 256, kind, R, true);
+  const t = new THREE.CanvasTexture(cv); t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; return t;
+}
+// soft alpha ramp used by the faint light-shaft sheets
+export function shaftTexture() {
+  const cv = document.createElement('canvas'); cv.width = 32; cv.height = 128;
+  const g = cv.getContext('2d'), id = g.createImageData(32, 128);
+  for (let y = 0; y < 128; y++) for (let x = 0; x < 32; x++) {
+    const v = y / 127, u = x / 31, a = Math.pow(1 - v, 1.5) * Math.pow(Math.sin(Math.PI * u), 0.6);
+    const i = (y * 32 + x) * 4; id.data[i] = id.data[i + 1] = id.data[i + 2] = 255; id.data[i + 3] = Math.round(255 * a);
+  }
+  g.putImageData(id, 0, 0);
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; return t;
+}

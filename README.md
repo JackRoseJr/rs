@@ -7,6 +7,7 @@ Built with **Three.js** using the **WebGPU renderer** (`WebGPURenderer`). On bro
 ## Modes
 
 - **Default: the room.** A single creepy 40 m x 40 m room to walk around in. No enemies, no objectives, no game mode yet. Just the atmosphere.
+  - Atmosphere: low-key lighting, one flickering bulb that dies as you approach, an underlit statue, red strobing emergency beacons (**T** / Select toggles them, `?nostrobe` disables them; this room contains flashing lights), and cold moonlight through three windows (blinds, ragged blinds, and a broken pane) with faint shafts and drifting dust.
 - **`?mode=manor`**: the full manor game (find three keys, avoid the creatures, reach the gate). Open `.../rs/?mode=manor`.
 
 ## Play (manor mode)

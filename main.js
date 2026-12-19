@@ -375,6 +375,85 @@ function updateRoomBulb(dt) {
 }
 
 
+
+// ---------------------------------------------------------------- moonlight through blinds and a broken window
+const moons = [];
+function buildMoonlight() {
+  const low = isTouch;                                    // lighter shadows on phones
+  const shaftTex = TX.shaftTexture();
+  const frameMat = new THREE.MeshStandardMaterial({ color: 0x1c130d, roughness: 0.9 });
+  const defs = [
+    // kind, wall side (-1 west, +1 east), z along the wall, target (x, z) the beam falls towards
+    { kind: 'blinds', side: -1, z: 14, tx: 15.5, tz: 17.5, seed: 3 },
+    { kind: 'broken', side: -1, z: 34, tx: 15.0, tz: 29.5, seed: 8 },
+    { kind: 'ragged', side: 1, z: 24, tx: 32.5, tz: 27.5, seed: 5 },
+  ];
+  const WINW = 2.3, WINH = 1.9, CY = 1.95;
+  const dustPos = [];
+  for (const d of defs) {
+    const wx = d.side < 0 ? 4.0 : 44.0, inward = -d.side;       // inward = +1 for the west wall, -1 for the east
+    // window as seen on the wall
+    const view = new THREE.Mesh(new THREE.PlaneGeometry(WINW, WINH), new THREE.MeshBasicMaterial({ map: TX.windowViewTexture(d.kind, d.seed), fog: false }));
+    view.position.set(wx + inward * 0.02, CY, d.z); view.rotation.y = inward > 0 ? Math.PI / 2 : -Math.PI / 2; scene.add(view);
+    const fw = 0.12;
+    for (const [w, h, ox, oy] of [[WINW + fw * 2, fw, 0, WINH / 2 + fw / 2], [WINW + fw * 2, fw, 0, -WINH / 2 - fw / 2], [fw, WINH, -WINW / 2 - fw / 2, 0], [fw, WINH, WINW / 2 + fw / 2, 0], [fw, WINH, 0, 0]]) {
+      const f = new THREE.Mesh(new THREE.BoxGeometry(0.1, h, w), frameMat);
+      f.position.set(wx + inward * 0.05, CY + oy, d.z + ox); scene.add(f);
+    }
+    const sill = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.07, WINW + 0.5), frameMat); sill.position.set(wx + inward * 0.15, CY - WINH / 2 - 0.12, d.z); scene.add(sill);
+
+    // the light itself: a cold spot at the window, with a blinds / shards pattern projected through it
+    const pos = new THREE.Vector3(wx + inward * 0.4, CY, d.z), tgt = new THREE.Vector3(d.tx, 0, d.tz);
+    const light = new THREE.SpotLight(0x9bb4ff, 650, 40, 0.5, 0.05, 1.6);
+    light.position.copy(pos); light.target.position.copy(tgt); light.map = TX.moonGoboTexture(d.kind, d.seed);
+    light.castShadow = true; light.shadow.mapSize.set(low ? 256 : 512, low ? 256 : 512);
+    light.shadow.camera.near = 0.3; light.shadow.camera.far = 40; light.shadow.bias = -0.0006;
+    scene.add(light, light.target);
+
+    // faint sheets of light in the dusty air, one per gap between slats (irregular for the broken window)
+    const dir = tgt.clone().sub(pos).normalize(), up = new THREE.Vector3(0, 1, 0);
+    const u = new THREE.Vector3().crossVectors(up, dir).normalize(), n = new THREE.Vector3().crossVectors(u, dir).normalize();
+    const R = TX.mulberry(d.seed * 31 + 7), basis = new THREE.Matrix4().makeBasis(u, dir, n);
+    const sheets = d.kind === 'broken' ? 5 : 7, L = 12;
+    for (let k = 0; k < sheets; k++) {
+      const yo = d.kind === 'broken' ? (R() - 0.5) * WINH * 0.9 : -WINH * 0.42 + k * (WINH * 0.84 / (sheets - 1));
+      if (d.kind === 'ragged' && (k === 2 || k === 4)) continue;
+      const w0 = (d.kind === 'broken' ? 0.6 + R() * 1.4 : WINW * 0.95), w1 = w0 + 2.4 + R();
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute([-w0 / 2, 0, 0, w0 / 2, 0, 0, -w1 / 2, L, 0, w1 / 2, L, 0], 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1, 1, 1], 2));
+      geo.setIndex([0, 1, 2, 1, 3, 2]);
+      const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: shaftTex, color: 0x8fb0ff, transparent: true, opacity: 0.07, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }));
+      m.quaternion.setFromRotationMatrix(basis);
+      m.position.copy(pos).add(new THREE.Vector3(0, yo, 0));
+      scene.add(m);
+    }
+    // dust motes drifting inside the beam
+    for (let i = 0; i < 26; i++) {
+      const t = R() * 0.9, lat = (R() - 0.5) * (WINW + 3 * t), hgt = (R() - 0.5) * WINH * (0.6 + t);
+      dustPos.push(pos.x + dir.x * t * L + u.x * lat, pos.y + dir.y * t * L + hgt, pos.z + dir.z * t * L + u.z * lat);
+    }
+    moons.push({ light, base: 650, phase: d.seed * 1.7 });
+  }
+  const dg = new THREE.BufferGeometry(); dg.setAttribute('position', new THREE.Float32BufferAttribute(dustPos, 3));
+  const dust = new THREE.Points(dg, new THREE.PointsMaterial({ color: 0xcfe0ff, size: 0.045, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
+  scene.add(dust);
+  moons.dust = { points: dust, base: Float32Array.from(dustPos) };
+}
+function updateMoonlight(dt) {
+  const t = player.time;
+  for (const m of moons) m.light.intensity = m.base * (0.86 + 0.14 * Math.sin(t * 0.25 + m.phase) * Math.sin(t * 0.11 + m.phase * 2));   // clouds drifting past the moon
+  const d = moons.dust; if (!d) return;
+  const pos = d.points.geometry.attributes.position, b = d.base;
+  for (let i = 0; i < b.length; i += 3) {
+    const ph = i * 0.37;
+    pos.array[i] = b[i] + Math.sin(t * 0.3 + ph) * 0.18;
+    pos.array[i + 1] = b[i + 1] + Math.sin(t * 0.22 + ph * 1.3) * 0.12 - ((t * 0.02 + ph) % 0.4) * 0.15;
+    pos.array[i + 2] = b[i + 2] + Math.cos(t * 0.27 + ph) * 0.18;
+  }
+  pos.needsUpdate = true;
+}
+
 // ---------------------------------------------------------------- emergency strobes
 // Safety: two alternating banks, each flashing 1.2 Hz, so the room never flashes more than ~2.4 times a second
 // (under the commonly used 3 flashes/second limit). Light is red only. T / Select toggles them; ?nostrobe disables them.
@@ -505,6 +584,7 @@ function buildRoomProps() {
   roomBulb = { light, bulb, base: 520, x: mid, z: mid, fx: { state: 'on', t: 0 } };
 
   buildStrobes();
+  buildMoonlight();
 
   // a stone statue at the far (north) end, lit from below, facing the room
   buildStatue(mid, 8);
@@ -897,7 +977,7 @@ function update(dt) {
   camera.rotation.set(player.pitch + (player.moving ? Math.cos(player.bob * 0.5) * 0.004 : 0), player.yaw, (player.moving ? Math.sin(player.bob * 0.5) * 0.006 : 0));
 
   // --- lamps
-  if (!GAME) { updateRoomBulb(dt); updateStrobes(dt); }
+  if (!GAME) { updateRoomBulb(dt); updateStrobes(dt); updateMoonlight(dt); }
   for (const l of flickerLamps) {
     const t = player.time * 9 + l.seed;
     const n = Math.sin(t) * Math.sin(t * 2.7 + 1.3);
@@ -1182,7 +1262,7 @@ async function boot() {
     camera.position.set(cx(START.c), EYE, cz(START.r)); camera.rotation.set(0, START_YAW, 0);
     if (!MANUAL) renderer.setAnimationLoop(frame);
     window.__rnn = {
-      MODE, strobes, toggleStrobe, THREE, renderer, scene, camera, player, enemies, doors, pickups, gate, props, spot, flickerLamps,
+      MODE, moons, strobes, toggleStrobe, THREE, renderer, scene, camera, player, enemies, doors, pickups, gate, props, spot, flickerLamps,
       get state() { return state; }, cx, cz, CS, update, collide, findPath, lineOfSight,
       frame: dt => { pollGamepad(dt); if (state !== 'play') updatePadStatus(); update(dt); renderer.render(scene, camera); },
       render: () => renderer.render(scene, camera),
