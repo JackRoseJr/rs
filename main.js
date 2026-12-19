@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import * as AU from './audio.js';
 import * as TX from './textures.js';
+import { createFX, FX_LIST } from './fx.js';
 
 /* =====================================================================
    RESIDENT NOT NICE: an original first-person survival-horror game.
@@ -286,11 +287,11 @@ function buildWorld() {
       const px = wW ? x0 + s / 2 : x0 + CS - s / 2, pz = wN ? z0 + s / 2 : z0 + CS - s / 2;
       const m = new THREE.Mesh(new THREE.BoxGeometry(s, s, s), crateMat);
       m.position.set(px, s / 2, pz); m.rotation.y = (R() - .5) * 0.3; m.castShadow = true; m.receiveShadow = true;
-      scene.add(m);
+      scene.add(m); furn.push(m);
       props.push({ x0: px - s / 2, z0: pz - s / 2, x1: px + s / 2, z1: pz + s / 2 });
       if (R() < 0.6) {
         const s2 = s * 0.6; const m2 = new THREE.Mesh(new THREE.BoxGeometry(s2, s2, s2), crateMat);
-        m2.position.set(px, s + s2 / 2, pz); m2.rotation.y = R(); m2.castShadow = true; scene.add(m2);
+        m2.position.set(px, s + s2 / 2, pz); m2.rotation.y = R(); m2.castShadow = true; scene.add(m2); furn.push(m2);
       }
     } else if (walls === 1 && R() < 0.35) {
       // bookshelf flush with the single wall
@@ -300,7 +301,7 @@ function buildWorld() {
       else if (wW) { px = x0 + dep / 2; rot = Math.PI / 2; } else { px = x0 + CS - dep / 2; rot = -Math.PI / 2; }
       const m = new THREE.Mesh(new THREE.BoxGeometry(wid, ht, dep), shelfMat);
       m.position.set(px, ht / 2, pz); m.rotation.y = rot; m.castShadow = true; m.receiveShadow = true;
-      scene.add(m);
+      scene.add(m); furn.push(m);
       const horiz = (wN || wS);
       props.push(horiz ? { x0: px - wid / 2, z0: pz - dep / 2, x1: px + wid / 2, z1: pz + dep / 2 }
                        : { x0: px - dep / 2, z0: pz - wid / 2, x1: px + dep / 2, z1: pz + wid / 2 });
@@ -344,6 +345,66 @@ function updatePower(dt) {
   }
   // the strobes keep running as emergency lights, but go quiet for a second before the mains return and while they stutter back
   powerQuiet = strobeOn && ((power.state === 'out' && power.dur < 1.0) || power.state === 'restore' || (power.state === 'on' && power.after > 0));
+}
+
+
+// ---------------------------------------------------------------- colour + post-processing (see fx.js)
+let fx = null, fxDanger = 0, fxBlood = 0;
+const FX_KEY = 'rnn_fx_v1';
+function loadFxPrefs() { try { return JSON.parse(localStorage.getItem(FX_KEY) || '{}') || {}; } catch (e) { return {}; } }
+function saveFxPrefs() { try { localStorage.setItem(FX_KEY, JSON.stringify(Object.assign({}, fx ? fx.enabled : {}, { _all: fx ? fx.active : true }))); } catch (e) { /* storage may be unavailable */ } }
+function setupFx() {
+  if (params.has('nofx')) return;
+  try {
+    fx = createFX({ renderer, scene, camera, low: isTouch });
+    const p = loadFxPrefs();
+    for (const [k] of FX_LIST) if (p[k] === false) fx.set(k, false);
+    if (p._all === false) fx.active = false;
+    for (const k of (params.get('fxoff') || '').split(',')) if (k) fx.set(k, false);
+    const dev = renderer.backend && renderer.backend.device;                  // a shader the GPU rejects must never leave you with a black screen
+    if (dev && dev.addEventListener) dev.addEventListener('uncapturederror', ev => { console.warn('GPU error; post-processing off', ev.error && ev.error.message); fx = null; applyFxUi(); });
+  } catch (e) { console.warn('post-processing unavailable', e); fx = null; }
+  buildFxPanel(); applyFxUi();
+}
+function applyFxUi() {
+  const on = !!(fx && fx.active);
+  el.grain.style.display = on && fx.enabled.grain ? 'none' : '';              // the CSS grain would double the shader's
+  const box = $('fxpanel'); if (box) box.classList.toggle('hidden', !fx);
+}
+function buildFxPanel() {
+  const host = $('fxlist'); if (!host || !fx) return;
+  host.innerHTML = '';
+  const mk = (key, label, checked, onchange) => {
+    const l = document.createElement('label'); const i = document.createElement('input'); i.type = 'checkbox'; i.checked = checked; i.addEventListener('change', () => onchange(i.checked));
+    l.append(i, ' ' + label); host.appendChild(l); return i;
+  };
+  mk('_all', 'All effects (K)', fx.active, v => { fx.active = v; applyFxUi(); saveFxPrefs(); });
+  for (const [k, label] of FX_LIST) mk(k, label, fx.enabled[k] !== false, v => { fx.set(k, v); applyFxUi(); saveFxPrefs(); });
+}
+function toggleFx() {
+  if (!fx) return; fx.active = !fx.active; applyFxUi(); saveFxPrefs(); toast(fx.active ? 'Filters on.' : 'Filters off.', 2);
+  const c = document.querySelector('#fxlist input'); if (c) c.checked = fx.active;
+}
+// how much danger is the player in? it drives the screen distortion, and slowly stains the lens with blood
+function updateFx(dt) {
+  if (!fx) return;
+  let target = 0;
+  if (GAME) { for (const e of enemies) target = Math.max(target, 1 - Math.min(1, Math.hypot(e.pos.x - player.pos.x, e.pos.z - player.pos.z) / 14)); }
+  else {
+    for (const p of phantoms) target = Math.max(target, 1 - Math.min(1, Math.hypot(p.g.position.x - player.pos.x, p.g.position.z - player.pos.z) / 8));
+    for (const f of sils) target = Math.max(target, 0.85 * (1 - Math.min(1, Math.hypot(f.position.x - player.pos.x, f.position.z - player.pos.z) / 6)));
+    for (const P of shadowProxies) if (P.kind === 'statue') target = Math.max(target, 0.7 * P.off / 2.2);
+    if (power.state === 'out') target = Math.max(target, 0.6);
+  }
+  if (params.has('danger')) target = parseFloat(params.get('danger')) || 0;
+  fxDanger += (target - fxDanger) * Math.min(1, dt * (target > fxDanger ? 1.6 : 0.5));
+  fxBlood = Math.max(0, Math.min(0.9, fxBlood + (fxDanger > 0.75 ? (fxDanger - 0.7) * 0.05 : -0.012) * dt));
+  if (params.has('blood')) fxBlood = parseFloat(params.get('blood')) || 0.6;
+  fx.update(dt, fxDanger, fxBlood);
+}
+function drawScene() {
+  if (fx && fx.active) { try { fx.render(); return; } catch (e) { console.warn('post-processing failed; falling back', e); fx = null; applyFxUi(); } }
+  renderer.render(scene, camera);
 }
 
 // ---------------------------------------------------------------- the flickering bulb
@@ -544,7 +605,7 @@ function buildBacklitFog() {
   ];
   for (const [x, z, h, style] of defs) {
     const f = makeSilhouette(h, style, R); f.position.set(x, 0, z); f.rotation.y = (R() - 0.5) * 0.5; scene.add(f); sils.push(f);
-    props.push({ x0: x - 0.4, z0: z - 0.4, x1: x + 0.4, z1: z + 0.4 });
+    props.push({ x0: x - 0.4, z0: z - 0.4, x1: x + 0.4, z1: z + 0.4, keep: true });
   }
   // haze sheets between the light and the player, interleaved with the figures so far ones wash out
   const zs = [5.2, 8.8, 11.0, 13.2, 15.4, 17.0, 19.0, 21.5];
@@ -657,7 +718,7 @@ function buildFlames() {
   const cl = new THREE.PointLight(0xff8a2e, 36, 16, 2); cl.position.set(0, 0.21, 0);
   cl.castShadow = true; cl.shadow.mapSize.set(low ? 256 : 512, low ? 256 : 512); cl.shadow.camera.near = 0.05; cl.shadow.camera.far = 16; cl.shadow.bias = -0.001;
   cg.add(cl);
-  props.push({ x0: cx0 - 0.12, z0: cz0 - 0.12, x1: cx0 + 0.12, z1: cz0 + 0.12 });
+  props.push({ x0: cx0 - 0.12, z0: cz0 - 0.12, x1: cx0 + 0.12, z1: cz0 + 0.12, keep: true });
   flames.push({ kind: 'candle', light: cl, base: 36, ph: 4.1, halo: chalo, flame: cflame, gut: 0, nextGut: 4, y0: 0.21 });
 }
 function updateFlames(dt) {
@@ -819,6 +880,7 @@ function updateSickLights(dt) {
 // Some objects stop casting their own shadow. An invisible copy casts it instead, and the copy does what it likes:
 // your own shadow trails you by seconds (and sometimes stays behind), the statue's shadow turns to watch you and creeps
 // closer whenever you look away, the chair's shadow circles it, and a few crates' shadows drift off.
+const furn = [];            // every piece of furniture / prop in the room; hidden by default (add ?props to bring them back)
 const crateList = []; let chairRef = null, statueRef = null;
 const shadowProxies = []; const trail = [];
 let proxyMat = null;
@@ -966,7 +1028,7 @@ function buildStatue(x, z) {
     add(new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.55, 0.13), stone), 0, -0.27, 0, el);
     add(new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.16, 0.06), stone), 0, -0.6, 0, el);
   }
-  scene.add(g); statueRef = g;
+  scene.add(g); statueRef = g; furn.push(g);
   props.push({ x0: x - 0.65, z0: z - 0.65, x1: x + 0.65, z1: z + 0.65 });
 
   // the uplight: a low floor lamp in front of the pedestal aimed up at the face (and the shadow it throws up the wall)
@@ -979,7 +1041,7 @@ function buildStatue(x, z) {
   up.castShadow = true; up.shadow.mapSize.set(1024, 1024); up.shadow.camera.near = 0.2; up.shadow.camera.far = 12; up.shadow.bias = -0.0005;
   scene.add(up, up.target);
   statueLight = { light: up, lens, base: 170, x, z: z + 2.7, fx: { state: 'on', t: 0 } };
-  props.push({ x0: x - 0.2, z0: z + 2.5, x1: x + 0.2, z1: z + 2.9 });
+  props.push({ x0: x - 0.2, z0: z + 2.5, x1: x + 0.2, z1: z + 2.9, keep: true });
 }
 
 function buildRoomProps() {
@@ -989,8 +1051,8 @@ function buildRoomProps() {
 
   // a dark rug and a single chair in the middle of the room, facing the far wall
   const rug = new THREE.Mesh(new THREE.PlaneGeometry(7, 5), new THREE.MeshStandardMaterial({ color: 0x3a0e12, roughness: 1 }));
-  rug.rotation.x = -Math.PI / 2; rug.position.set(mid, 0.012, mid); rug.receiveShadow = true; scene.add(rug);
-  const chair = makeChair(wood); chair.position.set(mid, 0, mid); chair.rotation.y = Math.PI; scene.add(chair); chairRef = chair;
+  rug.rotation.x = -Math.PI / 2; rug.position.set(mid, 0.012, mid); rug.receiveShadow = true; scene.add(rug); furn.push(rug);
+  const chair = makeChair(wood); chair.position.set(mid, 0, mid); chair.rotation.y = Math.PI; scene.add(chair); chairRef = chair; furn.push(chair);
   props.push({ x0: mid - 0.35, z0: mid - 0.35, x1: mid + 0.35, z1: mid + 0.35 });
 
   // a single bare bulb hanging over the chair
@@ -1017,7 +1079,7 @@ function buildRoomProps() {
   buildSickLights();
 
   // a second chair knocked over in the corner
-  const fallen = makeChair(wood); fallen.position.set(35, 0.31, 13); fallen.rotation.set(0, 0.6, Math.PI / 2); scene.add(fallen);
+  const fallen = makeChair(wood); fallen.position.set(35, 0.31, 13); fallen.rotation.set(0, 0.6, Math.PI / 2); scene.add(fallen); furn.push(fallen);
   props.push({ x0: 34.2, z0: 12.2, x1: 35.8, z1: 13.8 });
 
   // scattered crates
@@ -1028,11 +1090,17 @@ function buildRoomProps() {
     if (Math.hypot(x - mid, z - mid) < 6 || Math.hypot(x - sx, z - sz) < 6) continue;
     if (props.some(b => x > b.x0 - 2 && x < b.x1 + 2 && z > b.z0 - 2 && z < b.z1 + 2)) continue;
     const m = new THREE.Mesh(new THREE.BoxGeometry(s, s, s), crateMat);
-    m.position.set(x, s / 2, z); m.rotation.y = R() * 3; m.castShadow = true; m.receiveShadow = true; scene.add(m); crateList.push(m);
+    m.position.set(x, s / 2, z); m.rotation.y = R() * 3; m.castShadow = true; m.receiveShadow = true; scene.add(m); crateList.push(m); furn.push(m);
     props.push({ x0: x - s * 0.75, z0: z - s * 0.75, x1: x + s * 0.75, z1: z + s * 0.75 });
     placed++;
   }
   buildShadowProxies();       // after everything exists: it swaps some objects' shadows for independent copies
+  if (!params.has('props')) {
+    // The room is empty: every object is gone, and only the lighting, effects and the shadows stay (a few shadows now fall
+    // from invisible copies, so they keep lagging and wandering with nothing there to cast them).
+    for (const o of furn) o.visible = false;
+    const kept = props.filter(b => b.keep); props.length = 0; props.push(...kept);
+  }
 }
 
 // ---------------------------------------------------------------- pickups
@@ -1405,6 +1473,7 @@ function update(dt) {
   camera.rotation.set(player.pitch + (player.moving ? Math.cos(player.bob * 0.5) * 0.004 : 0), player.yaw, (player.moving ? Math.sin(player.bob * 0.5) * 0.006 : 0));
 
   // --- lamps
+  updateFx(dt);
   if (!GAME) { updatePower(dt); updateRoomBulb(dt); updateStrobes(dt); updateMoonlight(dt); updateBacklitFog(dt); updatePhantoms(dt); updateFlames(dt); updateTubes(dt); updateSickLights(dt); updateShadowProxies(dt); }
   for (const l of flickerLamps) {
     const t = player.time * 9 + l.seed;
@@ -1523,6 +1592,7 @@ addEventListener('keydown', ev => {
   if (state === 'play') {
     if (ev.code === 'KeyE') input.use = true;
     if (ev.code === 'KeyT' && !GAME) toggleStrobe();
+    if (ev.code === 'KeyK') toggleFx();
     if (ev.code === 'KeyF' && player.battery > 0) { player.light = !player.light; AU.click(); }
     if (['Space', 'ArrowUp', 'ArrowDown'].includes(ev.code)) ev.preventDefault();
   }
@@ -1540,7 +1610,7 @@ document.addEventListener('pointerlockchange', () => {
 });
 addEventListener('resize', () => {
   if (!renderer) return;
-  renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); if (fx) fx.resize();
 });
 
 // touch controls
@@ -1653,7 +1723,7 @@ function frame(t) {
   pollGamepad(dt);
   if (state !== 'play') updatePadStatus();
   update(dt);
-  renderer.render(scene, camera);
+  drawScene();
   fpsAcc += dt; fpsN++;
   if (fpsAcc > 0.5) { el.badge.textContent = `${backendName}\n${Math.round(fpsN / fpsAcc)} fps`; fpsAcc = 0; fpsN = 0; }
 }
@@ -1669,6 +1739,7 @@ async function boot() {
     renderer.toneMappingExposure = 1.05;
     backendName = renderer.backend?.isWebGPUBackend ? 'WebGPU' : 'WebGL2 (fallback)';
     buildScene();
+    setupFx();
     updateObjective();
     if (!GAME) {
       el.health.closest('.bar').style.display = 'none'; el.keys.style.display = 'none'; el.objective.style.display = 'none';
@@ -1692,8 +1763,8 @@ async function boot() {
     window.__rnn = {
       MODE, moons, fogLayers, sils, phantoms, flames, tubes, strobes, shadowProxies, sodium: () => sodium, power, get powerF() { return powerF; }, roomBulb: () => roomBulb, toggleStrobe, THREE, renderer, scene, camera, player, enemies, doors, pickups, gate, props, spot, flickerLamps,
       get state() { return state; }, cx, cz, CS, update, collide, findPath, lineOfSight,
-      frame: dt => { pollGamepad(dt); if (state !== 'play') updatePadStatus(); update(dt); renderer.render(scene, camera); },
-      render: () => renderer.render(scene, camera),
+      frame: dt => { pollGamepad(dt); if (state !== 'play') updatePadStatus(); update(dt); drawScene(); },
+      render: () => drawScene(), fxState: () => ({ fx, fxDanger, fxBlood }),
       start: () => onGo(),
     };
   } catch (err) {

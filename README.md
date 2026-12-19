@@ -29,6 +29,17 @@ Touch devices get an on-screen stick, look area, USE / LIGHT / RUN buttons.
 
 Tips: the neighbours hate light (a flashlight beam slows them), but a lit torch also lets them see you from far away. Batteries and medkits are scattered around the house.
 
+## The empty room
+
+The default room has no objects in it: no crates, chair, statue, rug or bookshelves, and nothing to collide with except the walls and a few fixed light fittings. Everything that is light or look stays: the bulb, strobes, moonlight, fog, candle and lantern, fluorescent tubes, blackouts, sickly colours, shadows that wander or lag, and all the post-processing. Some shadows now fall from invisible casters, so they move with nothing there to cast them. Add `?props` to bring the furniture back.
+
+## Colour and post-processing
+
+One shader pass (`fx.js`, a TSL `RenderPipeline`) gives twelve effects: desaturated palette, green/yellow tint, single red accent, film grain, heavy vignette, chromatic aberration, VHS/CRT artifacts, blurred edges, bloom/halation, lens dirt, droplets and blood, PS1-style pixelation, and screen distortion that grows with danger. Danger comes from nearby shadow figures, silhouettes, the statue's creeping shadow, and blackouts.
+
+- The "Look: colour & filters" panel on the title screen toggles each effect (saved in localStorage); **K** toggles the whole pass.
+- `?nofx` turns it off, `?fxoff=grain,vhs` disables listed effects, `?danger=0..1` and `?blood=0..1` force values for testing.
+
 ## Run locally
 
 ES modules need a web server (opening `index.html` from disk will not work):
@@ -47,6 +58,7 @@ Push this folder to the repo, then in **Settings > Pages** choose the `main` bra
 
 - `index.html`, `style.css`: page, HUD, menus
 - `main.js`: renderer, map, player, enemies, game loop
+- `fx.js`: colour grading and post-processing pass
 - `textures.js`: procedural textures (no image files)
 - `audio.js`: procedural sound (no audio files)
 - `vendor/`: Three.js r187 (`three.webgpu.js`, `three.core.js`, `three.tsl.js`) and its MIT license

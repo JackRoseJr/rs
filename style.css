@@ -65,3 +65,9 @@ button { font:inherit; }
 .small.pad { margin:-6px 0 16px; color:var(--dim); font:12px Georgia, serif; } .small.pad b { color:var(--ink); font-weight:600; }
 .warn { max-width:46ch; margin:0 auto 16px; padding:8px 12px; border:1px solid rgba(179,38,30,.55); background:rgba(179,38,30,.1); font:13px/1.45 Georgia, serif; color:#e6b8b3; }
 .warn b { color:#ffd6d1; }
+
+.fx { max-width:46ch; margin:0 auto 14px; font:13px/1.5 Georgia, serif; color:#cfc7b2; text-align:left; }
+.fx summary { cursor:pointer; text-align:center; color:#d9cfb6; }
+.fx #fxlist { display:grid; grid-template-columns:1fr 1fr; gap:2px 14px; padding:8px 4px; }
+.fx label { cursor:pointer; white-space:nowrap; }
+.fx input { accent-color:#b3261e; }
