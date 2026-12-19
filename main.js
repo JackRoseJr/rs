@@ -470,8 +470,10 @@ function hideScreen() { el.screen.classList.add('hidden'); }
 
 function requestLock() {
   if (isTouch || DEBUG) { locked = true; return; }
-  const p = canvas.requestPointerLock?.();
-  if (p && p.catch) p.catch(() => { locked = true; });
+  try {
+    const p = canvas.requestPointerLock?.();
+    if (p && p.catch) p.catch(() => { locked = true; });
+  } catch (e) { locked = true; }   // e.g. no user gesture (controller start): play without a locked mouse
 }
 
 function onGo() {
@@ -814,6 +816,9 @@ function rumble(ms, strong, weak) {
   } catch (e) { /* rumble is optional */ }
 }
 function pollGamepad(dt) {
+  try { pollGamepadInner(dt); } catch (err) { console.error('gamepad', err); if (el.padstatus) el.padstatus.textContent = 'Controller error: ' + (err && err.message); }
+}
+function pollGamepadInner(dt) {
   const g = activePad();
   input.pf = input.pr = 0; input.padRun = false;
   if (!g) { pad.prev = []; return; }
@@ -841,10 +846,17 @@ function pollGamepad(dt) {
   }
   pad.prev = g.buttons.map((x, i) => b(i));
 }
+function describePad(g) {
+  const parts = [];
+  g.buttons.forEach((x, i) => { if (x.pressed || x.value > 0.5) parts.push('btn' + i); });
+  const ax = g.axes.map(a => a.toFixed(1)).join(' ');
+  return (parts.length ? parts.join(',') + '  ' : '') + 'axes[' + ax + ']';
+}
 function updatePadStatus() {
   const g = activePad();
-  const t = g ? `Controller detected: ${String(g.id).slice(0, 52)}${g.mapping === 'standard' ? '' : ' (non-standard layout)'}. Press A to begin.`
-              : 'No controller detected yet. Press any button on it (and click this page once).';
+  let t;
+  if (!g) t = 'No controller detected yet. Press any button on it (and click this page once).';
+  else t = `Controller: ${String(g.id).slice(0, 40)} | ${describePad(g)} | Press A to begin.`;
   if (el.padstatus.textContent !== t) el.padstatus.textContent = t;
   if (params.has('padlog') && g) el.badge.textContent = `axes ${g.axes.map(a => a.toFixed(2)).join(' ')}\nbtn ${g.buttons.map((x, i) => x.pressed ? i : '').filter(x => x !== '').join(',')}`;
 }
@@ -901,4 +913,8 @@ async function boot() {
     el.go.textContent = 'Unavailable';
   }
 }
+(function statusLoop() {
+  if (!renderer) updatePadStatus();
+  requestAnimationFrame(statusLoop);
+})();
 boot();
