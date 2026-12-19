@@ -118,17 +118,23 @@ async function createRenderer() {
 function buildScene() {
   scene = new THREE.Scene();
   scene.background = new THREE.Color(0x030305);
-  scene.fog = new THREE.FogExp2(0x050509, GAME ? 0.06 : 0.028);
+  scene.fog = new THREE.FogExp2(0x020204, GAME ? 0.06 : 0.02);
 
   camera = new THREE.PerspectiveCamera(74, innerWidth / innerHeight, 0.05, 90);
   camera.rotation.order = 'YXZ';
   scene.add(camera);
 
-  scene.add(new THREE.AmbientLight(0x6a76a8, 0.9));
-  scene.add(new THREE.HemisphereLight(0x4a5486, 0x20140a, 0.5));
+  if (GAME) {
+    scene.add(new THREE.AmbientLight(0x6a76a8, 0.9));
+    scene.add(new THREE.HemisphereLight(0x4a5486, 0x20140a, 0.5));
+  } else {
+    // low-key: almost no fill light, so shadows fall to true black
+    scene.add(new THREE.AmbientLight(0x141a2e, 0.06));
+    scene.add(new THREE.HemisphereLight(0x161c30, 0x050302, 0.04));
+  }
 
   // Flashlight
-  spot = new THREE.SpotLight(0xfff0cf, 340, 36, 0.5, 0.6, 2);
+  spot = new THREE.SpotLight(0xfff0cf, GAME ? 340 : 300, 36, GAME ? 0.5 : 0.42, GAME ? 0.6 : 0.25, 2);
   spot.position.set(0.22, -0.18, 0);
   spot.target.position.set(0, -0.05, -10);
   spot.castShadow = true;
@@ -224,9 +230,16 @@ function buildWorld() {
       const x = cx(c), z = cz(r);
       const bulb = new THREE.Mesh(lampGeo, lampMat); bulb.position.set(x, WH - 0.85, z);
       const chain = new THREE.Mesh(chainGeo, chainMat); chain.position.set(x, WH - 0.45, z);
-      const light = new THREE.PointLight(0xffa04a, 90, 22, 2); light.position.set(x, WH - 0.95, z);
+      let light, base;
+      if (GAME) { light = new THREE.PointLight(0xffa04a, 90, 22, 2); base = 90; }
+      else {
+        // room: a tight, hard-edged cone of warm light straight down (a pool of light, then black)
+        light = new THREE.SpotLight(0xffa850, 170, 15, 0.7, 0.08, 2); base = 170;
+        light.target.position.set(x, 0, z); scene.add(light.target);
+      }
+      light.position.set(x, WH - 0.95, z);
       scene.add(bulb, chain, light);
-      flickerLamps.push({ light, bulb, base: 90, seed: rnd() * 100 });
+      flickerLamps.push({ light, bulb, base, seed: rnd() * 100 });
     }
     if (ch === 'E') {
       const g = new THREE.Group();
@@ -319,9 +332,16 @@ function buildRoomProps() {
   bulb.position.set(mid, WH - 1.25, mid);
   const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 1.1, 5), new THREE.MeshStandardMaterial({ color: 0x111111 }));
   cord.position.set(mid, WH - 0.6, mid);
-  const light = new THREE.PointLight(0xffa04a, 70, 18, 2); light.position.set(mid, WH - 1.35, mid);
+  const light = new THREE.SpotLight(0xffb060, 230, 16, 0.5, 0.06, 2); light.position.set(mid, WH - 1.35, mid);
+  light.target.position.set(mid, 0, mid); scene.add(light.target);
+  light.castShadow = true; light.shadow.mapSize.set(1024, 1024);
+  light.shadow.camera.near = 0.3; light.shadow.camera.far = 16; light.shadow.bias = -0.0004;
   scene.add(bulb, cord, light);
-  flickerLamps.push({ light, bulb, base: 70, seed: 7.7 });
+  flickerLamps.push({ light, bulb, base: 230, seed: 7.7 });
+
+  // one cold, narrow shaft of light in the east corner for colour contrast against the warm pools
+  const cold = new THREE.SpotLight(0x7f9cff, 260, 18, 0.32, 0.1, 2); cold.position.set(39.5, WH - 0.05, 8.5);
+  cold.target.position.set(39.5, 0, 8.5); scene.add(cold.target); scene.add(cold);
 
   // a second chair knocked over in the corner
   const fallen = makeChair(wood); fallen.position.set(35, 0.31, 13); fallen.rotation.set(0, 0.6, Math.PI / 2); scene.add(fallen);
@@ -632,7 +652,7 @@ function update(dt) {
   }
   let flick = 1;
   if (player.light && player.battery < 22) flick = Math.random() < 0.18 ? 0.15 : 0.85;
-  spot.intensity = player.light ? 340 * flick : 0;
+  spot.intensity = player.light ? (GAME ? 340 : 300) * flick : 0;
 
   // --- doors
   let nearest = null, nd = 3.4;
