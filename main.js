@@ -377,6 +377,7 @@ function updateRoomBulb(dt) {
 
 
 // ---------------------------------------------------------------- moonlight through blinds and a broken window
+let backlit = null;
 const moons = [];
 function buildMoonlight() {
   const low = isTouch;                                    // lighter shadows on phones
@@ -452,6 +453,90 @@ function updateMoonlight(dt) {
     pos.array[i + 2] = b[i + 2] + Math.cos(t * 0.27 + ph) * 0.18;
   }
   pos.needsUpdate = true;
+}
+
+
+// ---------------------------------------------------------------- silhouettes against backlit fog
+const fogLayers = [], sils = [];
+function makeSilhouette(h, style, R) {
+  const mat = new THREE.MeshBasicMaterial({ color: 0x000000 });
+  const g = new THREE.Group(), body = new THREE.Group(); g.add(body);
+  const add = (geo, x, y, z, parent = body) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); parent.add(m); return m; };
+  if (style === 'robed') {                       // tall tapering robe, narrow hood
+    add(new THREE.CylinderGeometry(0.1, 0.36, h * 0.78, 9), 0, h * 0.39, 0);
+    const hood = add(new THREE.ConeGeometry(0.17, 0.62, 8), 0, h * 0.78 + 0.2, 0.02); hood.scale.z = 0.8;
+    for (const sd of [-1, 1]) { const a = add(new THREE.CylinderGeometry(0.025, 0.05, h * 0.62, 5), sd * 0.2, h * 0.5, 0.05); a.rotation.z = sd * 0.07; }
+  } else if (style === 'stick') {                // too tall, too thin, arms nearly touching the floor
+    add(new THREE.CylinderGeometry(0.07, 0.11, h * 0.62, 6), 0, h * 0.69, 0);
+    for (const sd of [-1, 1]) add(new THREE.CylinderGeometry(0.035, 0.045, h * 0.58, 5), sd * 0.1, h * 0.29, 0);
+    const head = add(new THREE.SphereGeometry(0.12, 8, 8), 0, h * 1.0 + 0.1, 0.03); head.scale.set(0.8, 1.9, 0.9);
+    for (const sd of [-1, 1]) { const a = add(new THREE.CylinderGeometry(0.02, 0.03, h * 0.8, 5), sd * 0.2, h * 0.62, 0.03); a.rotation.z = sd * 0.12; }
+  } else if (style === 'antler') {               // robed, with a branching crown
+    add(new THREE.CylinderGeometry(0.12, 0.3, h * 0.72, 8), 0, h * 0.36, 0);
+    const head = add(new THREE.SphereGeometry(0.14, 8, 8), 0, h * 0.78, 0.02); head.scale.set(0.8, 1.3, 0.9);
+    for (const sd of [-1, 1]) {
+      const b = add(new THREE.CylinderGeometry(0.008, 0.025, 0.7, 4), sd * 0.16, h * 0.78 + 0.36, 0); b.rotation.z = -sd * 0.55;
+      const c = add(new THREE.CylinderGeometry(0.006, 0.018, 0.45, 4), sd * 0.34, h * 0.78 + 0.55, 0); c.rotation.z = -sd * 0.15;
+      const d = add(new THREE.CylinderGeometry(0.006, 0.016, 0.36, 4), sd * 0.27, h * 0.78 + 0.28, 0); d.rotation.z = -sd * 1.0;
+      const a = add(new THREE.CylinderGeometry(0.025, 0.05, h * 0.6, 5), sd * 0.24, h * 0.46, 0.04); a.rotation.z = sd * 0.1;
+    }
+  } else {                                       // 'hunched': bent far forward, arms trailing
+    body.rotation.x = 0.42;
+    add(new THREE.CylinderGeometry(0.09, 0.28, h * 0.74, 8), 0, h * 0.37, 0);
+    const head = add(new THREE.SphereGeometry(0.13, 8, 8), 0, h * 0.78, 0.04); head.scale.set(0.85, 1.4, 1);
+    for (const sd of [-1, 1]) { const a = add(new THREE.CylinderGeometry(0.025, 0.04, h * 0.7, 5), sd * 0.22, h * 0.42, 0.06); a.rotation.z = sd * 0.05; }
+  }
+  g.userData = { body, ph: R() * 6.28, sp: 0.25 + R() * 0.25 };
+  return g;
+}
+function buildBacklitFog() {
+  const mid = (COLS * CS) / 2, wallZ = CS + 0.06;          // north wall inner face is at z = CS (4)
+  // the source: a hazy bright opening in the north wall, plus a weak cold light that spills across the floor
+  const glow = new THREE.Mesh(new THREE.PlaneGeometry(22, 3.2), new THREE.MeshBasicMaterial({ map: TX.glowPanelTexture(), opacity: 0.8, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
+  glow.position.set(mid, 1.7, wallZ); scene.add(glow);
+  const spill = new THREE.PointLight(0xc8d8f0, 150, 30, 2); spill.position.set(mid, 1.6, wallZ + 1.8); scene.add(spill);
+  backlit = { glow, spill, baseSpill: 150 };
+
+  // figures standing in the haze, at different depths (all dead still apart from a slow sway)
+  const R = TX.mulberry(2077);
+  const defs = [
+    [17.5, 12.2, 2.7, 'robed'], [23.0, 14.0, 3.15, 'stick'], [29.5, 12.8, 2.5, 'antler'],
+    [20.0, 18.0, 2.35, 'hunched'], [27.5, 20.0, 2.9, 'robed'], [32.5, 17.0, 3.3, 'stick'],
+  ];
+  for (const [x, z, h, style] of defs) {
+    const f = makeSilhouette(h, style, R); f.position.set(x, 0, z); f.rotation.y = (R() - 0.5) * 0.5; scene.add(f); sils.push(f);
+    props.push({ x0: x - 0.4, z0: z - 0.4, x1: x + 0.4, z1: z + 0.4 });
+  }
+  // haze sheets between the light and the player, interleaved with the figures so far ones wash out
+  const zs = [5.2, 8.8, 11.0, 13.2, 15.4, 17.0, 19.0, 21.5];
+  zs.forEach((z, i) => {
+    const mat = new THREE.MeshBasicMaterial({ map: TX.fogLayerTexture(40 + i), transparent: true, opacity: 0.0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false });
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(30, 3.3), mat); m.position.set(mid, 1.7, z); scene.add(m);
+    fogLayers.push({ m, mat, z, base: 0.21 - i * 0.012, drift: (i % 2 ? 1 : -1) * (0.004 + 0.0015 * i), off: i * 0.31 });
+  });
+  // low ground mist, visible from every direction
+  for (let i = 0; i < 3; i++) {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(34, 34), new THREE.MeshBasicMaterial({ map: TX.fogLayerTexture(70 + i), transparent: true, opacity: 0.05, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
+    m.rotation.x = -Math.PI / 2; m.position.set(mid, 0.25 + i * 0.35, 20); scene.add(m);
+    fogLayers.push({ m, mat: m.material, ground: true, drift: 0.003 * (i + 1) * (i % 2 ? 1 : -1), off: i * 0.4 });
+  }
+}
+const _bv = new THREE.Vector3();
+function updateBacklitFog(dt) {
+  const t = player.time, cam = camera.position;
+  const breathe = 0.9 + 0.1 * Math.sin(t * 0.35);
+  for (const L of fogLayers) {
+    L.off += L.drift * dt; L.mat.map.offset.x = L.off;
+    if (L.ground) { L.mat.opacity = 0.05 * breathe; continue; }
+    _bv.subVectors(L.m.position, cam);
+    const dist = Math.max(_bv.length(), 0.001), facing = Math.abs(_bv.z) / dist;    // edge-on sheets fade out
+    const near = Math.min(1, Math.max(0, (dist - 0.8) / 3.2));                      // so you never see a flat card up close
+    L.mat.opacity = L.base * breathe * Math.pow(facing, 0.8) * near;
+  }
+  for (const f of sils) {
+    const u = f.userData; f.userData.body.rotation.z = Math.sin(t * u.sp + u.ph) * 0.018;
+  }
+  backlit.spill.intensity = backlit.baseSpill * breathe;
 }
 
 // ---------------------------------------------------------------- emergency strobes
@@ -588,6 +673,7 @@ function buildRoomProps() {
 
   // a stone statue at the far (north) end, lit from below, facing the room
   buildStatue(mid, 8);
+  buildBacklitFog();
 
   // a second chair knocked over in the corner
   const fallen = makeChair(wood); fallen.position.set(35, 0.31, 13); fallen.rotation.set(0, 0.6, Math.PI / 2); scene.add(fallen);
@@ -977,7 +1063,7 @@ function update(dt) {
   camera.rotation.set(player.pitch + (player.moving ? Math.cos(player.bob * 0.5) * 0.004 : 0), player.yaw, (player.moving ? Math.sin(player.bob * 0.5) * 0.006 : 0));
 
   // --- lamps
-  if (!GAME) { updateRoomBulb(dt); updateStrobes(dt); updateMoonlight(dt); }
+  if (!GAME) { updateRoomBulb(dt); updateStrobes(dt); updateMoonlight(dt); updateBacklitFog(dt); }
   for (const l of flickerLamps) {
     const t = player.time * 9 + l.seed;
     const n = Math.sin(t) * Math.sin(t * 2.7 + 1.3);
@@ -1262,7 +1348,7 @@ async function boot() {
     camera.position.set(cx(START.c), EYE, cz(START.r)); camera.rotation.set(0, START_YAW, 0);
     if (!MANUAL) renderer.setAnimationLoop(frame);
     window.__rnn = {
-      MODE, moons, strobes, toggleStrobe, THREE, renderer, scene, camera, player, enemies, doors, pickups, gate, props, spot, flickerLamps,
+      MODE, moons, fogLayers, sils, strobes, toggleStrobe, THREE, renderer, scene, camera, player, enemies, doors, pickups, gate, props, spot, flickerLamps,
       get state() { return state; }, cx, cz, CS, update, collide, findPath, lineOfSight,
       frame: dt => { pollGamepad(dt); if (state !== 'play') updatePadStatus(); update(dt); renderer.render(scene, camera); },
       render: () => renderer.render(scene, camera),

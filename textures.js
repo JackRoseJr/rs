@@ -209,3 +209,38 @@ export function shaftTexture() {
   g.putImageData(id, 0, 0);
   const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; return t;
 }
+
+// ---- backlit fog ------------------------------------------------------------------------
+// A drifting haze layer. Brightest in the middle (where the light is behind it), thin at the edges.
+export function fogLayerTexture(seed) {
+  const W = 512, H = 128, R = mulberry(seed);
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const g = cv.getContext('2d');
+  g.clearRect(0, 0, W, H);
+  for (let i = 0; i < 170; i++) {
+    const x = R() * W, y = H * (0.15 + R() * 0.7), rx = 30 + R() * 90, ry = 10 + R() * 26, a = 0.05 + R() * 0.15;
+    g.save(); g.translate(x, y); g.scale(rx / ry, 1);
+    const gr = g.createRadialGradient(0, 0, 0, 0, 0, ry);
+    gr.addColorStop(0, `rgba(255,255,255,${a})`); gr.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = gr; g.beginPath(); g.arc(0, 0, ry, 0, 6.2832); g.fill(); g.restore();
+  }
+  const id = g.getImageData(0, 0, W, H), d = id.data;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const u = x / (W - 1) - 0.5, v = y / (H - 1);
+    const edge = Math.min(1, (0.5 - Math.abs(u)) / 0.12), env = (0.05 + 0.95 * Math.exp(-Math.pow(u / 0.26, 2))) * edge * Math.pow(Math.sin(Math.PI * v), 1.6);
+    const i = (y * W + x) * 4;
+    d[i] = 214; d[i + 1] = 226; d[i + 2] = 242; d[i + 3] = Math.min(255, d[i + 3] * env * 1.6);
+  }
+  g.putImageData(id, 0, 0);
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = THREE.RepeatWrapping; return t;
+}
+// The bright source itself: a hazy glowing opening in the far wall.
+export function glowPanelTexture() {
+  const W = 512, H = 128, cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const g = cv.getContext('2d'); g.clearRect(0, 0, W, H);
+  g.save(); g.translate(W / 2, H * 0.55); g.scale(W / H * 0.5, 1);
+  const gr = g.createRadialGradient(0, 0, 0, 0, 0, H * 0.55);
+  gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.35, 'rgba(225,235,250,0.75)'); gr.addColorStop(1, 'rgba(190,210,240,0)');
+  g.fillStyle = gr; g.beginPath(); g.arc(0, 0, H * 0.55, 0, 6.2832); g.fill(); g.restore();
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
