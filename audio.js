@@ -1,5 +1,5 @@
 // Fully procedural audio: no sound files. Everything is synthesised with Web Audio.
-let ctx = null, master = null, noiseBuf = null, drone = null;
+let ctx = null, master = null, noiseBuf = null, drone = null, hum = null;
 
 function ok() { return !!ctx; }
 
@@ -33,6 +33,15 @@ export function initAudio() {
   const lg = ctx.createGain(); lg.gain.value = 130;
   lfo.connect(lg); lg.connect(lp.frequency); lfo.start();
   drone.gain.linearRampToValueAtTime(0.32, ctx.currentTime + 5);
+
+  // Electric hum of the bulb: follows the light level (see setHum)
+  hum = ctx.createGain(); hum.gain.value = 0; hum.connect(master);
+  const hf = ctx.createBiquadFilter(); hf.type = 'bandpass'; hf.frequency.value = 220; hf.Q.value = 1.2; hf.connect(hum);
+  [100, 200.7, 301].forEach((f, i) => { const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f; const g = ctx.createGain(); g.gain.value = [0.5, 0.25, 0.12][i]; o.connect(g); g.connect(hf); o.start(); });
+}
+export function setHum(level) {
+  if (!hum || !ctx) return;
+  hum.gain.setTargetAtTime(0.045 * Math.max(0, Math.min(1.4, level)), ctx.currentTime, 0.02);
 }
 
 export function suspendAudio() { if (ctx && ctx.state === 'running') ctx.suspend(); }

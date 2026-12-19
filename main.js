@@ -19,12 +19,12 @@ const ROOM_MAP = [
   '############',
   '#..........#',
   '#..........#',
-  '#..L....L..#',
   '#..........#',
   '#..........#',
   '#..........#',
   '#..........#',
-  '#..L....L..#',
+  '#..........#',
+  '#..........#',
   '#..........#',
   '#.....S....#',
   '############',
@@ -85,7 +85,7 @@ if (isTouch) { $('controls-desktop').classList.add('hidden'); $('controls-touch'
 let state = 'loading';     // loading | menu | play | pause | dead | win
 const player = {
   pos: new THREE.Vector3(cx(START.c), 0, cz(START.r)), yaw: START_YAW, pitch: 0,
-  health: 100, stamina: 100, exhausted: false, battery: 100, light: true,
+  health: 100, stamina: 100, exhausted: false, battery: 100, light: GAME,
   keys: 0, moving: false, sprint: false, bob: 0, stepPhase: 0, hitCool: 0, shake: 0,
   damageTaken: 0, time: 0,
 };
@@ -102,6 +102,7 @@ const pickups = [];
 const enemies = [];
 const props = [];              // extra AABB colliders {x0,z0,x1,z1}
 let gate = null;
+let roomBulb = null;   // the single flickering light of the room
 let backendName = '';
 
 async function createRenderer() {
@@ -304,6 +305,31 @@ function buildWorld() {
 }
 
 
+
+// ---------------------------------------------------------------- the flickering bulb
+const flk = { t: 0, next: 2.5, burst: 0, stutter: 0, lvl: 1, dark: 0, level: 1 };
+function updateRoomBulb(dt) {
+  if (!roomBulb) return;
+  flk.t += dt;
+  if (flk.dark > 0) {                       // full blackout: the bulb is dead for a moment
+    flk.dark -= dt; flk.level = 0;
+    if (flk.dark <= 0) { flk.burst = 0.3 + Math.random() * 0.5; }   // it sputters back on
+  } else if (flk.burst > 0) {               // violent stutter
+    flk.burst -= dt; flk.stutter -= dt;
+    if (flk.stutter <= 0) { flk.stutter = 0.025 + Math.random() * 0.09; flk.lvl = Math.random() < 0.5 ? Math.random() * 0.08 : 0.5 + Math.random() * 0.8; }
+    flk.level = flk.lvl;
+    if (flk.burst <= 0 && Math.random() < 0.22) flk.dark = 0.5 + Math.random() * 1.4;
+  } else {                                  // idle: unsteady, buzzing glow with random dips
+    flk.next -= dt;
+    flk.level = 0.8 + 0.13 * Math.sin(flk.t * 41) * Math.sin(flk.t * 9.7) + (Math.random() - 0.5) * 0.07 - (Math.sin(flk.t * 0.9) > 0.92 ? 0.35 : 0);
+    if (flk.next <= 0) { flk.burst = 0.25 + Math.random() * 1.2; flk.next = 2 + Math.random() * 6; }
+  }
+  const v = Math.max(0, flk.level);
+  roomBulb.light.intensity = roomBulb.base * v;
+  roomBulb.bulb.material.color.setRGB(Math.max(0.03, v), Math.max(0.025, v * 0.82), Math.max(0.02, v * 0.6));
+  AU.setHum(v);
+}
+
 // ---------------------------------------------------------------- the empty room
 function makeChair(mat) {
   const g = new THREE.Group();
@@ -332,16 +358,12 @@ function buildRoomProps() {
   bulb.position.set(mid, WH - 1.25, mid);
   const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 1.1, 5), new THREE.MeshStandardMaterial({ color: 0x111111 }));
   cord.position.set(mid, WH - 0.6, mid);
-  const light = new THREE.SpotLight(0xffb060, 230, 16, 0.5, 0.06, 2); light.position.set(mid, WH - 1.35, mid);
-  light.target.position.set(mid, 0, mid); scene.add(light.target);
+  // the ONLY light in the room: one bare bulb. Real inverse-square falloff = bright near the chair, black far away.
+  const light = new THREE.PointLight(0xffb060, 520, 42, 2); light.position.set(mid, WH - 1.35, mid);
   light.castShadow = true; light.shadow.mapSize.set(1024, 1024);
-  light.shadow.camera.near = 0.3; light.shadow.camera.far = 16; light.shadow.bias = -0.0004;
+  light.shadow.camera.near = 0.3; light.shadow.camera.far = 42; light.shadow.bias = -0.0006;
   scene.add(bulb, cord, light);
-  flickerLamps.push({ light, bulb, base: 230, seed: 7.7 });
-
-  // one cold, narrow shaft of light in the east corner for colour contrast against the warm pools
-  const cold = new THREE.SpotLight(0x7f9cff, 260, 18, 0.32, 0.1, 2); cold.position.set(39.5, WH - 0.05, 8.5);
-  cold.target.position.set(39.5, 0, 8.5); scene.add(cold.target); scene.add(cold);
+  roomBulb = { light, bulb, base: 520 };
 
   // a second chair knocked over in the corner
   const fallen = makeChair(wood); fallen.position.set(35, 0.31, 13); fallen.rotation.set(0, 0.6, Math.PI / 2); scene.add(fallen);
@@ -547,7 +569,7 @@ function hurtFlash(a = 1) { el.hurt.style.opacity = String(a); setTimeout(() => 
 // ---------------------------------------------------------------- game flow
 function resetGame() {
   player.pos.set(cx(START.c), 0, cz(START.r)); player.yaw = START_YAW; player.pitch = 0;
-  player.health = 100; player.stamina = 100; player.exhausted = false; player.battery = 100; player.light = true;
+  player.health = 100; player.stamina = 100; player.exhausted = false; player.battery = 100; player.light = GAME;
   player.keys = 0; player.damageTaken = 0; player.time = 0; player.hitCool = 0; player.shake = 0;
   doors.forEach(d => { d.open = d.target = 0; d.solid = true; d.pivot.rotation.y = 0; });
   if (gate) { gate.open = gate.target = 0; gate.unlocked = false; gate.group.position.y = 0; }
@@ -714,7 +736,7 @@ function update(dt) {
     lastBeat -= dt; if (lastBeat <= 0) { AU.heartbeat(0.35 + k * 0.9); lastBeat = 1.0 - k * 0.55; }
   }
   thunderT -= dt;
-  if (thunderT <= 0) {
+  if (GAME && thunderT <= 0) {
     thunderT = 25 + Math.random() * 40;
     el.flash.style.transition = 'none'; el.flash.style.opacity = '0.45';
     setTimeout(() => { el.flash.style.transition = 'opacity .6s'; el.flash.style.opacity = '0'; }, 70);
@@ -731,6 +753,7 @@ function update(dt) {
   camera.rotation.set(player.pitch + (player.moving ? Math.cos(player.bob * 0.5) * 0.004 : 0), player.yaw, (player.moving ? Math.sin(player.bob * 0.5) * 0.006 : 0));
 
   // --- lamps
+  if (!GAME) updateRoomBulb(dt);
   for (const l of flickerLamps) {
     const t = player.time * 9 + l.seed;
     const n = Math.sin(t) * Math.sin(t * 2.7 + 1.3);
