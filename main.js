@@ -579,6 +579,77 @@ function updatePhantoms(dt) {
   }
 }
 
+
+// ---------------------------------------------------------------- candle + swinging lantern (dancing shadows)
+const flames = [];           // { light, base, ph, kind, ... }
+let lanternPivot = null;
+function buildFlames() {
+  const low = isTouch, dot = TX.softDotTexture();
+  const iron = new THREE.MeshStandardMaterial({ color: 0x0b0a09, roughness: 0.6, metalness: 0.6 });
+  const glowMat = () => new THREE.SpriteMaterial({ map: dot, color: 0xffb060, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, fog: false });
+
+  // --- the lantern: an iron cage on a chain from the ceiling. The bars cast a swinging lattice of shadows.
+  const px = 12, pz = 36, chainLen = 1.15;
+  const pivot = new THREE.Group(); pivot.position.set(px, WH, pz); scene.add(pivot);
+  const chain = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, chainLen, 4), iron); chain.position.y = -chainLen / 2; pivot.add(chain);
+  const lan = new THREE.Group(); lan.position.y = -chainLen - 0.3; pivot.add(lan);
+  const bar = (w, h, d, x, y, z) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), iron); m.position.set(x, y, z); m.castShadow = true; lan.add(m); return m; };
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) bar(0.025, 0.5, 0.025, sx * 0.13, 0, sz * 0.13);               // corner posts
+  for (const sx of [-1, 1]) for (const yy of [-0.12, 0.12]) { bar(0.02, 0.02, 0.26, sx * 0.13, yy, 0); bar(0.26, 0.02, 0.02, 0, yy, sx * 0.13); }   // rails
+  bar(0.34, 0.035, 0.34, 0, -0.265, 0);                                                                                // base plate
+  const roof = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.16, 4), iron); roof.position.y = 0.33; roof.rotation.y = Math.PI / 4; roof.castShadow = true; lan.add(roof);
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.05, 0.008, 6, 10), iron); ring.position.y = 0.45; lan.add(ring);
+  const glass = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.46, 0.24), new THREE.MeshBasicMaterial({ color: 0xff9a40, transparent: true, opacity: 0.22, blending: THREE.AdditiveBlending, depthWrite: false, fog: false })); lan.add(glass);
+  const flame = new THREE.Mesh(new THREE.SphereGeometry(0.03, 8, 8), new THREE.MeshBasicMaterial({ color: 0xffd890, fog: false })); flame.scale.set(1, 1.9, 1); flame.position.y = -0.08; lan.add(flame);
+  const halo = new THREE.Sprite(glowMat()); halo.scale.set(0.9, 0.9, 1); halo.position.y = -0.04; lan.add(halo);
+  const ll = new THREE.PointLight(0xff9238, 190, 30, 2); ll.position.y = -0.06;
+  ll.castShadow = true; ll.shadow.mapSize.set(low ? 256 : 512, low ? 256 : 512); ll.shadow.camera.near = 0.08; ll.shadow.camera.far = 30; ll.shadow.bias = -0.001;
+  lan.add(ll);
+  lanternPivot = { pivot, a: 0.0, v: 0.0, x: 0, z: 0, vx: 0, vz: 0, nextNudge: 3 };
+  flames.push({ kind: 'lantern', light: ll, base: 190, ph: 1.3, halo, flame, glass, lan, gut: 0, nextGut: 6 });
+
+  // --- the candle: a stub on a saucer on the floor
+  const cx0 = 33.5, cz0 = 34.2, cg = new THREE.Group(); cg.position.set(cx0, 0, cz0); scene.add(cg);
+  const saucer = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.085, 0.015, 14), new THREE.MeshStandardMaterial({ color: 0x6b6258, roughness: 0.7 })); saucer.position.y = 0.0075; saucer.receiveShadow = true; cg.add(saucer);
+  const wax = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.034, 0.14, 10), new THREE.MeshStandardMaterial({ color: 0xd8cdb4, roughness: 0.6 })); wax.position.y = 0.085; wax.castShadow = true; cg.add(wax);
+  const cflame = new THREE.Mesh(new THREE.SphereGeometry(0.013, 8, 8), new THREE.MeshBasicMaterial({ color: 0xffe0a0, fog: false })); cflame.scale.set(1, 2.4, 1); cflame.position.y = 0.19; cg.add(cflame);
+  const chalo = new THREE.Sprite(glowMat()); chalo.scale.set(0.38, 0.38, 1); chalo.position.y = 0.19; cg.add(chalo);
+  const cl = new THREE.PointLight(0xff8a2e, 36, 16, 2); cl.position.set(0, 0.21, 0);
+  cl.castShadow = true; cl.shadow.mapSize.set(low ? 256 : 512, low ? 256 : 512); cl.shadow.camera.near = 0.05; cl.shadow.camera.far = 16; cl.shadow.bias = -0.001;
+  cg.add(cl);
+  props.push({ x0: cx0 - 0.12, z0: cz0 - 0.12, x1: cx0 + 0.12, z1: cz0 + 0.12 });
+  flames.push({ kind: 'candle', light: cl, base: 36, ph: 4.1, halo: chalo, flame: cflame, gut: 0, nextGut: 4, y0: 0.21 });
+}
+function updateFlames(dt) {
+  const t = player.time;
+  // the lantern: a damped pendulum, nudged by little draughts now and then, so the cage shadows keep swaying
+  const L = lanternPivot;
+  if (L) {
+    L.nextNudge -= dt; if (L.nextNudge <= 0) { L.nextNudge = 2.5 + Math.random() * 5; L.vx += (Math.random() - 0.5) * 0.35; L.vz += (Math.random() - 0.5) * 0.35; }
+    const k = 6.5, damp = 0.18;                       // k = g/length: period about 2.5 s
+    L.vx += (-k * L.x - damp * L.vx) * dt; L.vz += (-k * L.z - damp * L.vz) * dt; L.x += L.vx * dt; L.z += L.vz * dt;
+    L.pivot.rotation.set(L.z, 0, -L.x);
+  }
+  for (const f of flames) {
+    f.nextGut -= dt;
+    if (f.nextGut <= 0) { f.gut = 0.45; f.nextGut = (f.kind === 'candle' ? 4 : 7) + Math.random() * 9; }   // a draught makes the flame gutter
+    f.gut = Math.max(0, f.gut - dt);
+    const g = f.gut > 0 ? 1 - 0.65 * Math.sin((1 - f.gut / 0.45) * Math.PI) : 1;
+    const n = 0.8 + 0.1 * Math.sin(t * 11.3 + f.ph) + 0.07 * Math.sin(t * 27.1 + f.ph * 2.2) + 0.05 * Math.sin(t * 5.1 + f.ph * 0.7) + (Math.random() - 0.5) * 0.05;
+    const lv = n * g;
+    f.light.intensity = f.base * lv;
+    // the flame body wanders, so the light does too: this is what makes the shadows dance
+    const jx = Math.sin(t * 9.7 + f.ph) * 0.5 + Math.sin(t * 23.0 + f.ph * 3) * 0.3, jz = Math.cos(t * 8.3 + f.ph * 1.7) * 0.5 + Math.sin(t * 19.0 + f.ph) * 0.3;
+    const amp = f.kind === 'candle' ? 0.022 : 0.016;
+    f.light.position.x = jx * amp; f.light.position.z = jz * amp;
+    if (f.kind === 'candle') f.light.position.y = f.y0 + Math.sin(t * 13 + f.ph) * 0.006;
+    f.flame.position.x = f.light.position.x; f.flame.position.z = f.light.position.z;
+    f.flame.scale.y = (f.kind === 'candle' ? 2.4 : 1.9) * (0.82 + 0.3 * lv); f.flame.scale.x = f.flame.scale.z = 0.9 + 0.2 * (1 - lv);
+    f.halo.material.opacity = Math.min(1, 0.35 + 0.65 * lv);
+    if (f.glass) f.glass.material.opacity = 0.1 + 0.16 * lv;
+  }
+}
+
 // ---------------------------------------------------------------- emergency strobes
 // Safety: two alternating banks, each flashing 1.2 Hz, so the room never flashes more than ~2.4 times a second
 // (under the commonly used 3 flashes/second limit). Light is red only. T / Select toggles them; ?nostrobe disables them.
@@ -715,6 +786,7 @@ function buildRoomProps() {
   buildStatue(mid, 8);
   buildBacklitFog();
   buildPhantoms();
+  buildFlames();
 
   // a second chair knocked over in the corner
   const fallen = makeChair(wood); fallen.position.set(35, 0.31, 13); fallen.rotation.set(0, 0.6, Math.PI / 2); scene.add(fallen);
@@ -1104,7 +1176,7 @@ function update(dt) {
   camera.rotation.set(player.pitch + (player.moving ? Math.cos(player.bob * 0.5) * 0.004 : 0), player.yaw, (player.moving ? Math.sin(player.bob * 0.5) * 0.006 : 0));
 
   // --- lamps
-  if (!GAME) { updateRoomBulb(dt); updateStrobes(dt); updateMoonlight(dt); updateBacklitFog(dt); updatePhantoms(dt); }
+  if (!GAME) { updateRoomBulb(dt); updateStrobes(dt); updateMoonlight(dt); updateBacklitFog(dt); updatePhantoms(dt); updateFlames(dt); }
   for (const l of flickerLamps) {
     const t = player.time * 9 + l.seed;
     const n = Math.sin(t) * Math.sin(t * 2.7 + 1.3);
@@ -1389,7 +1461,7 @@ async function boot() {
     camera.position.set(cx(START.c), EYE, cz(START.r)); camera.rotation.set(0, START_YAW, 0);
     if (!MANUAL) renderer.setAnimationLoop(frame);
     window.__rnn = {
-      MODE, moons, fogLayers, sils, phantoms, strobes, toggleStrobe, THREE, renderer, scene, camera, player, enemies, doors, pickups, gate, props, spot, flickerLamps,
+      MODE, moons, fogLayers, sils, phantoms, flames, strobes, toggleStrobe, THREE, renderer, scene, camera, player, enemies, doors, pickups, gate, props, spot, flickerLamps,
       get state() { return state; }, cx, cz, CS, update, collide, findPath, lineOfSight,
       frame: dt => { pollGamepad(dt); if (state !== 'play') updatePadStatus(); update(dt); renderer.render(scene, camera); },
       render: () => renderer.render(scene, camera),
