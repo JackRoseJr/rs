@@ -394,6 +394,9 @@ function updateRoomBulb(dt) {
   const base = Math.max(0, flk.level) * powerF;
   const v = base * proximityFail(roomBulb.fx, Math.hypot(player.pos.x - roomBulb.x, player.pos.z - roomBulb.z), dt, 9, 15);
   roomBulb.light.intensity = roomBulb.base * v;
+  { const k = Math.min(1, Math.max(0, (v - 0.15) / 0.65)), s2 = k * k * (3 - 2 * k);   // sodium orange when strong, sickly olive-green as it sags
+    const r = 0.72 + 0.28 * s2, g = 0.78 - 0.28 * s2, b = 0.22 - 0.14 * s2;
+    roomBulb.light.color.setRGB(r, g, b); roomBulb.bulb.material.color.setRGB(Math.max(0.03, v * r * 1.15), Math.max(0.03, v * g * 1.15), Math.max(0.02, v * b * 1.15)); }
   // dark edges that swallow the frame: they breathe slowly and rush inward whenever the bulb dies down
   const inner = Math.max(2, (0.17 + Math.sin(flk.t * 0.55) * 0.035 - (1 - Math.min(1, v)) * 0.15) * 100);
   const q = Math.round(inner * 2) / 2;
@@ -401,7 +404,6 @@ function updateRoomBulb(dt) {
     flk.vig = q;
     el.vignette.style.background = `radial-gradient(ellipse at center, rgba(0,0,0,0) ${q}%, rgba(0,0,0,.55) ${q + 22}%, rgba(0,0,0,.97) ${q + 46}%, #000 ${q + 58}%)`;
   }
-  roomBulb.bulb.material.color.setRGB(Math.max(0.03, v), Math.max(0.025, v * 0.82), Math.max(0.02, v * 0.6));
   if (statueLight) {
     const vs = base * proximityFail(statueLight.fx, Math.hypot(player.pos.x - statueLight.x, player.pos.z - statueLight.z), dt, 6.5, 12);
     statueLight.light.intensity = statueLight.base * vs;
@@ -704,9 +706,9 @@ function buildTubes() {
     for (const sx of [-0.07, 0.07]) { const t = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 1.2, 8), mat); t.rotation.x = Math.PI / 2; t.position.set(sx, -0.105, 0); g.add(t); }
     const diff = new THREE.Mesh(new THREE.PlaneGeometry(0.26, 1.2), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }));
     diff.rotation.x = Math.PI / 2; diff.position.y = -0.13; g.add(diff);
-    const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: dot, color: 0xb8ffd0, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0, fog: false }));
+    const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: dot, color: 0x86e85a, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0, fog: false }));
     halo.scale.set(2.4, 2.4, 1); halo.position.y = -0.25; g.add(halo);
-    const light = new THREE.PointLight(0xcfffe2, 0, 18, 2); light.position.y = -0.4; g.add(light);
+    const light = new THREE.PointLight(0x8ff06c, 0, 18, 2); light.position.y = -0.4; g.add(light);
     const T = { g, mat, diff, halo, light, mode: d.mode, base: 120, lvl: d.mode === 'dead' ? 0 : 1, raw: d.mode === 'dead' ? 0 : 1, seq: null, si: 0, st: 0, next: 2 + Math.random() * 6, x: d.x, z: d.z };
     tubes.push(T);
   }
@@ -758,12 +760,58 @@ function updateTubes(dt) {
     // fluorescent phosphor: lights instantly, fades quickly
     T.lvl = T.raw > T.lvl ? T.raw : Math.max(T.raw, T.lvl - dt * 12);
     const v = T.lvl * Math.min(1.2, powerF);
-    T.mat.color.setRGB(0.08 + 0.80 * v, 0.09 + 0.91 * v, 0.08 + 0.84 * v);
-    T.light.intensity = T.base * v; T.halo.material.opacity = 0.85 * v; T.diff.material.opacity = 0.35 * v; T.diff.material.color.setRGB(0.8, 1.0, 0.86);
+    T.mat.color.setRGB(0.07 + 0.62 * v, 0.09 + 0.95 * v, 0.05 + 0.32 * v);
+    T.light.intensity = T.base * v; T.halo.material.opacity = 0.85 * v; T.diff.material.opacity = 0.35 * v; T.diff.material.color.setRGB(0.55, 1.0, 0.45);
+    if (T.mode === 'bad') { const y = Math.min(1, Math.max(0, 1 - v)); T.light.color.setRGB(0.55 + 0.4 * y, 0.94, 0.3 + 0.1 * y * 0 + 0.0); T.halo.material.color.copy(T.light.color); }   // the failing tube sours towards yellow as it dims
     const d = Math.hypot(T.x - player.pos.x, T.z - player.pos.z);
     buzz += v * (T.mode === 'bad' ? 1.1 : 1) / (1 + (d / 5) * (d / 5));
   }
   AU.setBuzz(buzz);
+}
+
+
+// ---------------------------------------------------------------- sickly light: sodium wall lamp + green exit sign
+let sodium = null, exitSign = null;
+function buildSickLights() {
+  const dot = TX.softDotTexture(), iron = new THREE.MeshStandardMaterial({ color: 0x0d0c0b, roughness: 0.6, metalness: 0.6 });
+  // sodium-vapour bulkhead lamp on the west wall: starts deep pink, warms to orange over several seconds, and now and then cycles off and warms up again
+  const g = new THREE.Group(); g.position.set(4.12, 2.85, 24); scene.add(g);
+  const back = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.34, 0.34), iron); back.position.x = 0.0; g.add(back);
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(0.15, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xff8a1e, fog: false }));
+  dome.rotation.z = -Math.PI / 2; dome.position.x = 0.06; g.add(dome);
+  for (let i = 0; i < 4; i++) { const bar = new THREE.Mesh(new THREE.TorusGeometry(0.155, 0.006, 4, 14), iron); bar.rotation.y = Math.PI / 2; bar.rotation.x = i * Math.PI / 4; bar.position.x = 0.06; g.add(bar); }
+  const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: dot, color: 0xff8a1e, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, fog: false })); halo.scale.set(2.2, 2.2, 1); halo.position.x = 0.25; g.add(halo);
+  const sp = new THREE.SpotLight(0xff8a1e, 0, 28, 0.95, 0.7, 2); sp.position.set(4.5, 2.8, 24); sp.target.position.set(13, 0, 24); scene.add(sp, sp.target);
+  sodium = { dome, halo, sp, warm: 1, cycleIn: 40 + Math.random() * 40, base: 340, ph: 2.2 };
+
+  // a green emergency exit sign on the south wall, on its own battery (it stays lit in a blackout)
+  const sg = new THREE.Group(); sg.position.set(24, 2.75, 43.9); sg.rotation.y = Math.PI; scene.add(sg);
+  const frame = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.32, 0.08), iron); sg.add(frame);
+  const face = new THREE.Mesh(new THREE.PlaneGeometry(0.72, 0.27), new THREE.MeshBasicMaterial({ map: TX.exitSignTexture(), fog: false })); face.position.z = 0.045; sg.add(face);
+  const eh = new THREE.Sprite(new THREE.SpriteMaterial({ map: dot, color: 0x5dff7a, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.55, fog: false })); eh.scale.set(2.0, 1.2, 1); eh.position.z = 0.2; sg.add(eh);
+  const el2 = new THREE.PointLight(0x4dff6a, 30, 14, 2); el2.position.set(24, 2.45, 43.2); scene.add(el2);
+  exitSign = { face, eh, light: el2, base: 30, ph: 0.7 };
+}
+function updateSickLights(dt) {
+  const t = player.time;
+  if (sodium) {
+    const S = sodium, mains = powerF > 0.5;
+    if (!mains) S.warm = 0;
+    else {
+      S.cycleIn -= dt;
+      if (S.cycleIn <= 0) { S.warm = 0.08; S.cycleIn = 50 + Math.random() * 70; }          // the lamp cycles and starts to warm up again
+      S.warm = Math.min(1, S.warm + dt / 9);
+    }
+    const w = S.warm, lv = mains ? (0.3 + 0.7 * w) * (0.94 + 0.06 * Math.sin(t * 2.1 + S.ph) * Math.sin(t * 0.7)) : 0;
+    // cold start is a deep pink-red, mid warm-up orange, fully warm sodium amber
+    const r = 1, g = 0.2 + 0.42 * w, b = 0.32 - 0.2 * w;
+    S.sp.color.setRGB(r, g, b); S.sp.intensity = S.base * lv; S.dome.material.color.setRGB(r * lv + 0.03, g * lv + 0.02, b * lv + 0.02);
+    S.halo.material.color.setRGB(r, g, b); S.halo.material.opacity = 0.75 * lv;
+  }
+  if (exitSign) {
+    const E = exitSign, lv = 0.86 + 0.08 * Math.sin(t * 1.7 + E.ph) + (Math.sin(t * 0.23 + 1) > 0.97 ? -0.5 : 0);   // slightly unhealthy battery
+    E.light.intensity = E.base * lv; E.eh.material.opacity = 0.55 * lv; E.face.material.color.setScalar(0.55 + 0.45 * lv);
+  }
 }
 
 // ---------------------------------------------------------------- emergency strobes
@@ -905,6 +953,7 @@ function buildRoomProps() {
   buildPhantoms();
   buildFlames();
   buildTubes();
+  buildSickLights();
 
   // a second chair knocked over in the corner
   const fallen = makeChair(wood); fallen.position.set(35, 0.31, 13); fallen.rotation.set(0, 0.6, Math.PI / 2); scene.add(fallen);
@@ -1294,7 +1343,7 @@ function update(dt) {
   camera.rotation.set(player.pitch + (player.moving ? Math.cos(player.bob * 0.5) * 0.004 : 0), player.yaw, (player.moving ? Math.sin(player.bob * 0.5) * 0.006 : 0));
 
   // --- lamps
-  if (!GAME) { updatePower(dt); updateRoomBulb(dt); updateStrobes(dt); updateMoonlight(dt); updateBacklitFog(dt); updatePhantoms(dt); updateFlames(dt); updateTubes(dt); }
+  if (!GAME) { updatePower(dt); updateRoomBulb(dt); updateStrobes(dt); updateMoonlight(dt); updateBacklitFog(dt); updatePhantoms(dt); updateFlames(dt); updateTubes(dt); updateSickLights(dt); }
   for (const l of flickerLamps) {
     const t = player.time * 9 + l.seed;
     const n = Math.sin(t) * Math.sin(t * 2.7 + 1.3);
@@ -1579,7 +1628,7 @@ async function boot() {
     camera.position.set(cx(START.c), EYE, cz(START.r)); camera.rotation.set(0, START_YAW, 0);
     if (!MANUAL) renderer.setAnimationLoop(frame);
     window.__rnn = {
-      MODE, moons, fogLayers, sils, phantoms, flames, tubes, strobes, power, get powerF() { return powerF; }, roomBulb: () => roomBulb, toggleStrobe, THREE, renderer, scene, camera, player, enemies, doors, pickups, gate, props, spot, flickerLamps,
+      MODE, moons, fogLayers, sils, phantoms, flames, tubes, strobes, sodium: () => sodium, power, get powerF() { return powerF; }, roomBulb: () => roomBulb, toggleStrobe, THREE, renderer, scene, camera, player, enemies, doors, pickups, gate, props, spot, flickerLamps,
       get state() { return state; }, cx, cz, CS, update, collide, findPath, lineOfSight,
       frame: dt => { pollGamepad(dt); if (state !== 'play') updatePadStatus(); update(dt); renderer.render(scene, camera); },
       render: () => renderer.render(scene, camera),

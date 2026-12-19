@@ -253,3 +253,13 @@ export function softDotTexture() {
   g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
   const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; return t;
 }
+
+// a battery-powered emergency exit sign face
+export function exitSignTexture() {
+  const cv = document.createElement('canvas'); cv.width = 256; cv.height = 96;
+  const g = cv.getContext('2d');
+  g.fillStyle = '#07140a'; g.fillRect(0, 0, 256, 96);
+  g.strokeStyle = '#6dff8c'; g.lineWidth = 4; g.strokeRect(6, 6, 244, 84);
+  g.fillStyle = '#7dff98'; g.font = 'bold 62px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('EXIT', 128, 52);
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
