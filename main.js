@@ -103,6 +103,9 @@ const enemies = [];
 const props = [];              // extra AABB colliders {x0,z0,x1,z1}
 let gate = null;
 let roomBulb = null;   // the flickering bulb of the room
+const strobes = [];     // emergency beacons (room mode)
+let strobeOn = !(params.has('nostrobe') || (matchMedia('(prefers-reduced-motion: reduce)').matches && !params.has('strobe')));
+let strobeT = 0;
 let statueLight = null; // uplight at the statue's feet (on the same flickering circuit)
 let backendName = '';
 
@@ -371,6 +374,47 @@ function updateRoomBulb(dt) {
   AU.setHum(v);
 }
 
+
+// ---------------------------------------------------------------- emergency strobes
+// Safety: two alternating banks, each flashing 1.2 Hz, so the room never flashes more than ~2.4 times a second
+// (under the commonly used 3 flashes/second limit). Light is red only. T / Select toggles them; ?nostrobe disables them.
+function buildStrobes() {
+  const housingMat = new THREE.MeshStandardMaterial({ color: 0x18181a, metalness: 0.6, roughness: 0.5 });
+  const defs = [
+    ['A', 4.12, 2.7, 16, 30, 24, true],  ['A', 43.88, 2.7, 32, 18, 24, false],
+    ['B', 36, 2.7, 4.12, 24, 26, false], ['B', 14, 2.7, 43.88, 24, 22, true],
+  ];
+  for (const [bank, x, y, z, tx, tz, shadow] of defs) {
+    const g = new THREE.Group(); g.position.set(x, y, z);
+    const base = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.3, 0.12), housingMat); base.castShadow = false; g.add(base);
+    const lens = new THREE.Mesh(new THREE.SphereGeometry(0.16, 12, 8), new THREE.MeshBasicMaterial({ color: 0x300404 }));
+    lens.position.set(x < 10 ? 0.12 : x > 40 ? -0.12 : 0, 0, z < 10 ? 0.12 : z > 40 ? -0.12 : 0);
+    g.add(lens);
+    if (Math.abs(x - 24) > Math.abs(z - 24)) base.rotation.y = Math.PI / 2;   // mount plate flush with the side wall
+    scene.add(g);
+    const light = new THREE.SpotLight(0xff1a0c, 0, 40, 0.62, 0.35, 2);
+    light.position.set(x + (x < 10 ? 0.3 : x > 40 ? -0.3 : 0), y, z + (z < 10 ? 0.3 : z > 40 ? -0.3 : 0));
+    light.target.position.set(tx, 0.5, tz);
+    if (shadow) { light.castShadow = true; light.shadow.mapSize.set(512, 512); light.shadow.camera.near = 0.3; light.shadow.camera.far = 40; light.shadow.bias = -0.0005; }
+    scene.add(light, light.target);
+    strobes.push({ bank, light, lens, base: 520, level: 0 });
+  }
+}
+function updateStrobes(dt) {
+  strobeT += dt;
+  const period = 0.833, ph = (strobeT % period) / period;       // 1.2 Hz per bank (2.4 flashes/s overall)
+  for (const s of strobes) {
+    const on = s.bank === 'A' ? ph < 0.4 : (ph >= 0.5 && ph < 0.9);   // banks alternate, never together
+    s.level += ((strobeOn && on ? 1 : 0) - s.level) * Math.min(1, dt * 40);
+    s.light.intensity = s.base * s.level;
+    s.lens.material.color.setRGB(0.18 + 0.82 * s.level, 0.02 + 0.05 * s.level, 0.02 + 0.04 * s.level);
+  }
+}
+function toggleStrobe() {
+  strobeOn = !strobeOn;
+  toast(strobeOn ? 'Strobe lights on.' : 'Strobe lights off.', 2);
+}
+
 // ---------------------------------------------------------------- the empty room
 function makeChair(mat) {
   const g = new THREE.Group();
@@ -459,6 +503,8 @@ function buildRoomProps() {
   light.shadow.camera.near = 0.3; light.shadow.camera.far = 42; light.shadow.bias = -0.0006;
   scene.add(bulb, cord, light);
   roomBulb = { light, bulb, base: 520, x: mid, z: mid, fx: { state: 'on', t: 0 } };
+
+  buildStrobes();
 
   // a stone statue at the far (north) end, lit from below, facing the room
   buildStatue(mid, 8);
@@ -851,7 +897,7 @@ function update(dt) {
   camera.rotation.set(player.pitch + (player.moving ? Math.cos(player.bob * 0.5) * 0.004 : 0), player.yaw, (player.moving ? Math.sin(player.bob * 0.5) * 0.006 : 0));
 
   // --- lamps
-  if (!GAME) updateRoomBulb(dt);
+  if (!GAME) { updateRoomBulb(dt); updateStrobes(dt); }
   for (const l of flickerLamps) {
     const t = player.time * 9 + l.seed;
     const n = Math.sin(t) * Math.sin(t * 2.7 + 1.3);
@@ -968,6 +1014,7 @@ addEventListener('keydown', ev => {
   keys.add(ev.code);
   if (state === 'play') {
     if (ev.code === 'KeyE') input.use = true;
+    if (ev.code === 'KeyT' && !GAME) toggleStrobe();
     if (ev.code === 'KeyF' && player.battery > 0) { player.light = !player.light; AU.click(); }
     if (['Space', 'ArrowUp', 'ArrowDown'].includes(ev.code)) ev.preventDefault();
   }
@@ -1062,6 +1109,7 @@ function pollGamepadInner(dt) {
     if (edge(0) || edge(5)) input.use = true;                       // A or RB
     if ((edge(2) || edge(3)) && player.battery > 0) { player.light = !player.light; AU.click(); }   // X or Y
     if (edge(9)) pause();                                           // Start
+    if (edge(8) && !GAME) toggleStrobe();                           // Back/Select
   } else if (state === 'menu' || state === 'pause' || state === 'dead' || state === 'win') {
     if (edge(0) || edge(1) || edge(2) || edge(3) || edge(9)) onGo();   // A/B/X/Y or Start
   }
@@ -1116,6 +1164,12 @@ async function boot() {
     updateObjective();
     if (!GAME) {
       el.health.closest('.bar').style.display = 'none'; el.keys.style.display = 'none'; el.objective.style.display = 'none';
+      const warn = $('warn');
+      warn.classList.remove('hidden');
+      warn.innerHTML = strobeOn
+        ? '<b>Warning:</b> this room contains flashing, strobing lights (under 3 flashes a second). Press <b>T</b> (or Select) to turn them off, or add <b>?nostrobe</b> to the web address.'
+        : 'Flashing lights are <b>off</b> (your device asks for reduced motion). Press <b>T</b> (or Select) to turn them on.';
+      const li = document.createElement('li'); li.innerHTML = '<b>T</b> strobes on/off'; $('controls-desktop').appendChild(li);
       document.querySelector('.tag').textContent = 'A single room. Nothing else, yet.';
       document.querySelector('.story').textContent = 'Forty metres by forty metres of dark. Explore the room.';
       document.querySelectorAll('.controls li').forEach(li => { if (/open doors/.test(li.textContent) || /^USE/.test(li.textContent)) li.remove(); });
@@ -1128,7 +1182,7 @@ async function boot() {
     camera.position.set(cx(START.c), EYE, cz(START.r)); camera.rotation.set(0, START_YAW, 0);
     if (!MANUAL) renderer.setAnimationLoop(frame);
     window.__rnn = {
-      MODE, THREE, renderer, scene, camera, player, enemies, doors, pickups, gate, props, spot, flickerLamps,
+      MODE, strobes, toggleStrobe, THREE, renderer, scene, camera, player, enemies, doors, pickups, gate, props, spot, flickerLamps,
       get state() { return state; }, cx, cz, CS, update, collide, findPath, lineOfSight,
       frame: dt => { pollGamepad(dt); if (state !== 'play') updatePadStatus(); update(dt); renderer.render(scene, camera); },
       render: () => renderer.render(scene, camera),
