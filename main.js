@@ -814,6 +814,67 @@ function updateSickLights(dt) {
   }
 }
 
+
+// ---------------------------------------------------------------- shadows that lag or act on their own
+// Some objects stop casting their own shadow. An invisible copy casts it instead, and the copy does what it likes:
+// your own shadow trails you by seconds (and sometimes stays behind), the statue's shadow turns to watch you and creeps
+// closer whenever you look away, the chair's shadow circles it, and a few crates' shadows drift off.
+const crateList = []; let chairRef = null, statueRef = null;
+const shadowProxies = []; const trail = [];
+let proxyMat = null;
+function proxyMaterial() {
+  if (!proxyMat) proxyMat = params.has('showphantoms') ? new THREE.MeshBasicMaterial({ color: 0xff8800, wireframe: true }) : new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
+  return proxyMat;
+}
+function decouple(obj) {                                       // stop obj casting; return an invisible clone that casts instead
+  obj.traverse(o => { if (o.isMesh) o.castShadow = false; });
+  const p = obj.clone(true);
+  p.traverse(o => { if (o.isMesh) { o.material = proxyMaterial(); o.castShadow = true; o.receiveShadow = false; } });
+  scene.add(p); return p;
+}
+function buildShadowProxies() {
+  const R = TX.mulberry(808);
+  // your own shadow: a robed figure that walks your path about 1.6 s behind you
+  const pg = makeSilhouette(1.85, 'robed', R, proxyMaterial());
+  pg.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = false; } }); pg.position.set(player.pos.x, 0, player.pos.z); scene.add(pg);
+  shadowProxies.push({ kind: 'self', g: pg, delay: 1.6, frozen: 0, nextFreeze: 14 + R() * 10 });
+  if (statueRef) { const p = decouple(statueRef); shadowProxies.push({ kind: 'statue', g: p, home: statueRef.position.clone(), off: 0, yaw: statueRef.rotation.y }); }
+  if (chairRef) { const p = decouple(chairRef); shadowProxies.push({ kind: 'chair', g: p, home: chairRef.position.clone(), ph: 0.6 }); }
+  crateList.slice(0, 3).forEach((c, i) => { const p = decouple(c); shadowProxies.push({ kind: 'crate', g: p, home: c.position.clone(), yaw0: c.rotation.y, r: 0.55 + 0.25 * i, w: 0.22 + 0.07 * i, ph: i * 2.1 }); });
+}
+function updateShadowProxies(dt) {
+  const t = player.time;
+  trail.push({ t, x: player.pos.x, z: player.pos.z, yaw: player.yaw }); while (trail.length > 2 && trail[1].t < t - 6) trail.shift();
+  const fx = -Math.sin(player.yaw), fz = -Math.cos(player.yaw);
+  for (const P of shadowProxies) {
+    const g = P.g;
+    if (P.kind === 'self') {
+      P.nextFreeze -= dt;
+      if (P.nextFreeze <= 0) { P.frozen = 4 + Math.random() * 5; P.nextFreeze = 25 + Math.random() * 30; }   // it stops and lets you walk on
+      if (P.frozen > 0) { P.frozen -= dt; continue; }
+      let s = trail[0]; for (let i = trail.length - 1; i >= 0; i--) if (trail[i].t <= t - P.delay) { s = trail[i]; break; }
+      const k = Math.min(1, dt * 5);
+      g.position.x += (s.x - g.position.x) * k; g.position.z += (s.z - g.position.z) * k;
+      let dy = s.yaw + Math.PI - g.rotation.y; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); g.rotation.y += dy * k;
+    } else if (P.kind === 'statue') {
+      const dx = player.pos.x - P.home.x, dz = player.pos.z - P.home.z, d = Math.hypot(dx, dz) || 1;
+      const seen = (fx * -dx + fz * -dz) / d > 0.72;                             // is the player looking at the statue?
+      P.off = Math.max(0, Math.min(2.2, P.off + (seen ? -1.2 : 0.18) * dt));
+      const off = Math.min(P.off, Math.max(0, d - 3.0));                            // never creeps within 3 m of you
+      g.position.set(P.home.x + dx / d * off, 0, P.home.z + dz / d * off);
+      let ty = Math.atan2(dx, dz) - P.yaw; ty = Math.atan2(Math.sin(ty), Math.cos(ty));
+      let dy = ty - (g.rotation.y - P.yaw); dy = Math.atan2(Math.sin(dy), Math.cos(dy));   // the head turns to follow you, slowly
+      g.rotation.y += Math.max(-0.5 * dt, Math.min(0.5 * dt, dy));
+    } else if (P.kind === 'chair') {
+      const a = t * 0.17 + P.ph;                                                 // the chair's shadow circles the chair
+      g.position.set(P.home.x + Math.cos(a) * 1.5, 0, P.home.z + Math.sin(a) * 1.5); g.rotation.y = -a + Math.PI * 0.5;
+    } else if (P.kind === 'crate') {
+      const a = t * P.w + P.ph;
+      g.position.set(P.home.x + Math.cos(a) * P.r, P.home.y, P.home.z + Math.sin(a * 1.3) * P.r); g.rotation.y = P.yaw0 + Math.sin(t * 0.13 + P.ph) * 0.9;
+    }
+  }
+}
+
 // ---------------------------------------------------------------- emergency strobes
 // Safety: two alternating banks, each flashing 1.2 Hz, so the room never flashes more than ~2.4 times a second
 // (under the commonly used 3 flashes/second limit). Light is red only. T / Select toggles them; ?nostrobe disables them.
@@ -905,7 +966,7 @@ function buildStatue(x, z) {
     add(new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.55, 0.13), stone), 0, -0.27, 0, el);
     add(new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.16, 0.06), stone), 0, -0.6, 0, el);
   }
-  scene.add(g);
+  scene.add(g); statueRef = g;
   props.push({ x0: x - 0.65, z0: z - 0.65, x1: x + 0.65, z1: z + 0.65 });
 
   // the uplight: a low floor lamp in front of the pedestal aimed up at the face (and the shadow it throws up the wall)
@@ -929,7 +990,7 @@ function buildRoomProps() {
   // a dark rug and a single chair in the middle of the room, facing the far wall
   const rug = new THREE.Mesh(new THREE.PlaneGeometry(7, 5), new THREE.MeshStandardMaterial({ color: 0x3a0e12, roughness: 1 }));
   rug.rotation.x = -Math.PI / 2; rug.position.set(mid, 0.012, mid); rug.receiveShadow = true; scene.add(rug);
-  const chair = makeChair(wood); chair.position.set(mid, 0, mid); chair.rotation.y = Math.PI; scene.add(chair);
+  const chair = makeChair(wood); chair.position.set(mid, 0, mid); chair.rotation.y = Math.PI; scene.add(chair); chairRef = chair;
   props.push({ x0: mid - 0.35, z0: mid - 0.35, x1: mid + 0.35, z1: mid + 0.35 });
 
   // a single bare bulb hanging over the chair
@@ -967,10 +1028,11 @@ function buildRoomProps() {
     if (Math.hypot(x - mid, z - mid) < 6 || Math.hypot(x - sx, z - sz) < 6) continue;
     if (props.some(b => x > b.x0 - 2 && x < b.x1 + 2 && z > b.z0 - 2 && z < b.z1 + 2)) continue;
     const m = new THREE.Mesh(new THREE.BoxGeometry(s, s, s), crateMat);
-    m.position.set(x, s / 2, z); m.rotation.y = R() * 3; m.castShadow = true; m.receiveShadow = true; scene.add(m);
+    m.position.set(x, s / 2, z); m.rotation.y = R() * 3; m.castShadow = true; m.receiveShadow = true; scene.add(m); crateList.push(m);
     props.push({ x0: x - s * 0.75, z0: z - s * 0.75, x1: x + s * 0.75, z1: z + s * 0.75 });
     placed++;
   }
+  buildShadowProxies();       // after everything exists: it swaps some objects' shadows for independent copies
 }
 
 // ---------------------------------------------------------------- pickups
@@ -1343,7 +1405,7 @@ function update(dt) {
   camera.rotation.set(player.pitch + (player.moving ? Math.cos(player.bob * 0.5) * 0.004 : 0), player.yaw, (player.moving ? Math.sin(player.bob * 0.5) * 0.006 : 0));
 
   // --- lamps
-  if (!GAME) { updatePower(dt); updateRoomBulb(dt); updateStrobes(dt); updateMoonlight(dt); updateBacklitFog(dt); updatePhantoms(dt); updateFlames(dt); updateTubes(dt); updateSickLights(dt); }
+  if (!GAME) { updatePower(dt); updateRoomBulb(dt); updateStrobes(dt); updateMoonlight(dt); updateBacklitFog(dt); updatePhantoms(dt); updateFlames(dt); updateTubes(dt); updateSickLights(dt); updateShadowProxies(dt); }
   for (const l of flickerLamps) {
     const t = player.time * 9 + l.seed;
     const n = Math.sin(t) * Math.sin(t * 2.7 + 1.3);
@@ -1628,7 +1690,7 @@ async function boot() {
     camera.position.set(cx(START.c), EYE, cz(START.r)); camera.rotation.set(0, START_YAW, 0);
     if (!MANUAL) renderer.setAnimationLoop(frame);
     window.__rnn = {
-      MODE, moons, fogLayers, sils, phantoms, flames, tubes, strobes, sodium: () => sodium, power, get powerF() { return powerF; }, roomBulb: () => roomBulb, toggleStrobe, THREE, renderer, scene, camera, player, enemies, doors, pickups, gate, props, spot, flickerLamps,
+      MODE, moons, fogLayers, sils, phantoms, flames, tubes, strobes, shadowProxies, sodium: () => sodium, power, get powerF() { return powerF; }, roomBulb: () => roomBulb, toggleStrobe, THREE, renderer, scene, camera, player, enemies, doors, pickups, gate, props, spot, flickerLamps,
       get state() { return state; }, cx, cz, CS, update, collide, findPath, lineOfSight,
       frame: dt => { pollGamepad(dt); if (state !== 'play') updatePadStatus(); update(dt); renderer.render(scene, camera); },
       render: () => renderer.render(scene, camera),
