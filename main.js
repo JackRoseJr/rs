@@ -52,7 +52,7 @@ const el = {
   hud: $('hud'), objective: $('objective'), badge: $('badge'), prompt: $('prompt'), toast: $('toast'),
   health: $('b-health'), stamina: $('b-stamina'), battery: $('b-battery'), keys: $('keys'),
   hurt: $('hurt'), flash: $('flash'), screen: $('screen'), go: $('go'), status: $('status'),
-  touch: $('touch'), grain: $('grain'),
+  touch: $('touch'), grain: $('grain'), padstatus: $('padstatus'),
 };
 el.grain.style.backgroundImage = `url(${TX.noiseDataURL()})`;
 const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
@@ -826,6 +826,7 @@ function pollGamepad(dt) {
 
   if (state === 'play') {
     input.pf = -ly; input.pr = lx;
+    if (!lx && !ly) { input.pr = (b(15) ? 1 : 0) - (b(14) ? 1 : 0); input.pf = (b(12) ? 1 : 0) - (b(13) ? 1 : 0); }   // d-pad
     // right stick look, slightly accelerated for fine aim near the centre
     const sens = 2.7;
     const curve = v => Math.sign(v) * Math.pow(Math.abs(v), 1.5);
@@ -836,9 +837,16 @@ function pollGamepad(dt) {
     if ((edge(2) || edge(3)) && player.battery > 0) { player.light = !player.light; AU.click(); }   // X or Y
     if (edge(9)) pause();                                           // Start
   } else if (state === 'menu' || state === 'pause' || state === 'dead' || state === 'win') {
-    if (edge(0) || edge(9)) onGo();                                 // A or Start
+    if (edge(0) || edge(1) || edge(2) || edge(3) || edge(9)) onGo();   // A/B/X/Y or Start
   }
   pad.prev = g.buttons.map((x, i) => b(i));
+}
+function updatePadStatus() {
+  const g = activePad();
+  const t = g ? `Controller detected: ${String(g.id).slice(0, 52)}${g.mapping === 'standard' ? '' : ' (non-standard layout)'}. Press A to begin.`
+              : 'No controller detected yet. Press any button on it (and click this page once).';
+  if (el.padstatus.textContent !== t) el.padstatus.textContent = t;
+  if (params.has('padlog') && g) el.badge.textContent = `axes ${g.axes.map(a => a.toFixed(2)).join(' ')}\nbtn ${g.buttons.map((x, i) => x.pressed ? i : '').filter(x => x !== '').join(',')}`;
 }
 addEventListener('gamepadconnected', e => {
   usingPad = true; pad.id = e.gamepad.id;
@@ -854,6 +862,7 @@ let lastT = 0, fpsAcc = 0, fpsN = 0;
 function frame(t) {
   const dt = Math.min(0.05, (t - lastT) / 1000 || 0.016); lastT = t;
   pollGamepad(dt);
+  if (state !== 'play') updatePadStatus();
   update(dt);
   renderer.render(scene, camera);
   fpsAcc += dt; fpsN++;
@@ -882,7 +891,7 @@ async function boot() {
     window.__rnn = {
       THREE, renderer, scene, camera, player, enemies, doors, pickups, gate, props, spot, flickerLamps,
       get state() { return state; }, cx, cz, CS, update, collide, findPath, lineOfSight,
-      frame: dt => { pollGamepad(dt); update(dt); renderer.render(scene, camera); },
+      frame: dt => { pollGamepad(dt); if (state !== 'play') updatePadStatus(); update(dt); renderer.render(scene, camera); },
       render: () => renderer.render(scene, camera),
       start: () => onGo(),
     };
