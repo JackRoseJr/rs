@@ -1,16 +1,16 @@
 // Fully procedural audio: no sound files. Everything is synthesised with Web Audio.
-let ctx = null, master = null, noiseBuf = null, drone = null, hum = null, buzz = null, rain = null, flies = null;
+let ctx = null, master = null, bed = null, dropG = null, muffle = null, volG = null, ringG = null, sendL = null, sendS = null, noiseBuf = null, drone = null, hum = null, buzz = null, rain = null, flies = null;
 
 function ok() { return !!ctx; }
 
-export function initAudio() {
-  if (ctx) { if (ctx.state === 'suspended') ctx.resume(); return; }
+export function initAudio(opts) {
+  if (ctx) { if (ctx.state === 'suspended' && ctx.resume) ctx.resume(); return; }
   const AC = window.AudioContext || window.webkitAudioContext;
-  if (!AC) return;
-  ctx = new AC();
+  if (!AC && !(opts && opts.ctx)) return;
+  ctx = (opts && opts.ctx) || new AC();
   master = ctx.createGain();
   master.gain.value = 0.85;
-  master.connect(ctx.destination);
+  buildBus();
 
   noiseBuf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
   const d = noiseBuf.getChannelData(0);
@@ -19,7 +19,7 @@ export function initAudio() {
   // Ambient drone: detuned low saws + sub sine through a slowly moving low-pass.
   drone = ctx.createGain();
   drone.gain.value = 0;
-  drone.connect(master);
+  drone.connect(bed);
   const lp = ctx.createBiquadFilter();
   lp.type = 'lowpass';
   lp.frequency.value = 240;
@@ -35,12 +35,12 @@ export function initAudio() {
   drone.gain.linearRampToValueAtTime(0.32, ctx.currentTime + 5);
 
   // Electric hum of the bulb: follows the light level (see setHum)
-  hum = ctx.createGain(); hum.gain.value = 0; hum.connect(master);
+  hum = ctx.createGain(); hum.gain.value = 0; hum.connect(bed);
   const hf = ctx.createBiquadFilter(); hf.type = 'bandpass'; hf.frequency.value = 220; hf.Q.value = 1.2; hf.connect(hum);
   [100, 200.7, 301].forEach((f, i) => { const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f; const g = ctx.createGain(); g.gain.value = [0.5, 0.25, 0.12][i]; o.connect(g); g.connect(hf); o.start(); });
 
   // Fluorescent tube buzz: mains hum at 120 Hz with bright harmonics and a little hiss (see setBuzz)
-  buzz = ctx.createGain(); buzz.gain.value = 0; buzz.connect(master);
+  buzz = ctx.createGain(); buzz.gain.value = 0; buzz.connect(bed);
   const bf = ctx.createBiquadFilter(); bf.type = 'bandpass'; bf.frequency.value = 900; bf.Q.value = 0.7; bf.connect(buzz);
   [120, 240, 360, 600, 960].forEach((f, i) => { const o = ctx.createOscillator(); o.type = 'square'; o.frequency.value = f * (1 + i * 0.0007); const g = ctx.createGain(); g.gain.value = [0.5, 0.35, 0.22, 0.12, 0.08][i]; o.connect(g); g.connect(bf); o.start(); });
   const ns = ctx.createBufferSource(); ns.buffer = noiseBuf; ns.loop = true;
@@ -48,20 +48,85 @@ export function initAudio() {
   ns.connect(nh); nh.connect(ng); ng.connect(buzz); ns.start();
 
   // Rain on a roof: broadband noise, rolled off at both ends (see setRain)
-  rain = ctx.createGain(); rain.gain.value = 0; rain.connect(master);
+  rain = ctx.createGain(); rain.gain.value = 0; rain.connect(bed);
   const rs = ctx.createBufferSource(); rs.buffer = noiseBuf; rs.loop = true;
   const rh = ctx.createBiquadFilter(); rh.type = 'highpass'; rh.frequency.value = 1400;
   const rl = ctx.createBiquadFilter(); rl.type = 'lowpass'; rl.frequency.value = 7500;
   rs.connect(rh); rh.connect(rl); rl.connect(rain); rs.start();
 
   // A swarm of flies: a few detuned wobbling saws through a band-pass (see setFlies)
-  flies = ctx.createGain(); flies.gain.value = 0; flies.connect(master);
+  flies = ctx.createGain(); flies.gain.value = 0; flies.connect(bed);
   const ff = ctx.createBiquadFilter(); ff.type = 'bandpass'; ff.frequency.value = 520; ff.Q.value = 2.5; ff.connect(flies);
   [148, 163, 177, 191].forEach((f, i) => {
     const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f;
     const lf = ctx.createOscillator(); lf.frequency.value = 3 + i * 1.7; const lg = ctx.createGain(); lg.gain.value = 22; lf.connect(lg); lg.connect(o.frequency); lf.start();
     const g = ctx.createGain(); g.gain.value = 0.25; o.connect(g); g.connect(ff); o.start();
   });
+}
+
+// ---------------------------------------------------------------- the output bus
+//   sources -> master -> (dry | long reverb | short reverb) -> dropout gate -> muffle filter -> volume -> limiter -> out
+//   beds (drone, hum, rain, wind, music...) go through `bed` first so they can be ducked on their own.
+function impulse(seconds, tau, seed, early) {
+  const sr = ctx.sampleRate, n = Math.floor(seconds * sr), b = ctx.createBuffer(2, n, sr);
+  let s = seed >>> 0;
+  const rnd = () => { s |= 0; s = s + 0x6D2B79F5 | 0; let t = Math.imul(s ^ s >>> 15, 1 | s); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+  for (let c = 0; c < 2; c++) {
+    const d = b.getChannelData(c); let lp = 0;
+    for (let i = 0; i < n; i++) {
+      const t = i / sr, a = Math.exp(-t / tau), k = Math.min(0.97, 0.35 + t * 0.35);   // the tail darkens as it dies
+      lp = lp * k + (rnd() * 2 - 1) * (1 - k);
+      d[i] = lp * a * 2.2;
+    }
+    for (let e = 0; e < early; e++) {                                                   // far walls: a few discrete slap-backs
+      const t = 0.04 + rnd() * 0.32, i = Math.floor(t * sr); if (i < n) d[i] += (rnd() < 0.5 ? -1 : 1) * (0.5 - t) * 1.1;
+    }
+  }
+  return b;
+}
+const OPEN = () => Math.min(20000, ctx.sampleRate * 0.49);
+function buildBus() {
+  bed = ctx.createGain(); bed.connect(master);
+  const dry = ctx.createGain(); master.connect(dry);
+  dropG = ctx.createGain(); dropG.gain.value = 1; dry.connect(dropG);
+  const mkRev = (buf, send) => { const cv = ctx.createConvolver(); cv.buffer = buf; master.connect(send); send.connect(cv); const w = ctx.createGain(); w.gain.value = 1; cv.connect(w); w.connect(dropG); };
+  sendL = ctx.createGain(); sendL.gain.value = 0.3; sendS = ctx.createGain(); sendS.gain.value = 0.04;
+  mkRev(impulse(5.2, 0.75, 1234, 14), sendL);
+  mkRev(impulse(0.7, 0.085, 777, 2), sendS);
+  muffle = ctx.createBiquadFilter(); muffle.type = 'lowpass'; muffle.frequency.value = OPEN(); muffle.Q.value = 0.5;
+  dropG.connect(muffle);
+  volG = ctx.createGain(); volG.gain.value = 1; muffle.connect(volG);
+  const lim = ctx.createDynamicsCompressor();
+  lim.threshold.value = -14; lim.knee.value = 8; lim.ratio.value = 10; lim.attack.value = 0.004; lim.release.value = 0.22;
+  volG.connect(lim); lim.connect(ctx.destination);
+  // the ringing in your ears sits after the muffle (it is inside your head) but before the limiter
+  ringG = ctx.createGain(); ringG.gain.value = 0; ringG.connect(lim);
+  [6180, 6196, 8420].forEach((f, i) => { const o = ctx.createOscillator(); o.type = 'sine'; o.frequency.value = f; const g = ctx.createGain(); g.gain.value = [1, 0.8, 0.35][i]; o.connect(g); g.connect(ringG); o.start(); });
+}
+export const getCtx = () => ctx;
+export const getMaster = () => master;
+export const getBed = () => bed;
+export const getNoise = () => noiseBuf;
+export function setVolume(v) { if (volG && ctx) volG.gain.setTargetAtTime(Math.max(0, Math.min(1.5, v)), ctx.currentTime, 0.05); }
+export function setDuck(level, tc = 0.5) { if (bed && ctx) bed.gain.setTargetAtTime(Math.max(0, level), ctx.currentTime, tc); }
+const ZONES = { main: [0.3, 0.04], hall: [0.26, 0.09], corr: [0.03, 0.24], room: [0.4, 0.02] };
+export function setZone(name) {
+  if (!ctx || !sendL) return; const z = ZONES[name] || ZONES.main;
+  sendL.gain.setTargetAtTime(z[0], ctx.currentTime, 0.9); sendS.gain.setTargetAtTime(z[1], ctx.currentTime, 0.9);
+}
+// everything cuts out for a moment (optionally stuttering first, like a broken stream), then snaps back
+export function dropout(dur = 0.6, stutter = false) {
+  if (!dropG || !ctx) return; const g = dropG.gain, t = ctx.currentTime; let at = t + 0.005;
+  g.cancelScheduledValues(t); g.setValueAtTime(1, t);
+  if (stutter) for (let i = 0; i < 3; i++) { g.setValueAtTime(1, at); g.linearRampToValueAtTime(0, at + 0.005); g.setValueAtTime(0, at + 0.04); g.linearRampToValueAtTime(1, at + 0.046); at += 0.11; }
+  g.setValueAtTime(1, at); g.linearRampToValueAtTime(0, at + 0.012); g.setValueAtTime(0, at + dur); g.linearRampToValueAtTime(1, at + dur + 0.03);
+}
+// a shock: the world goes underwater, a thin whine rings in, and both fade over several seconds
+export function shock(k = 1) {
+  if (!muffle || !ctx) return; k = Math.max(0, Math.min(1, k)); const t = ctx.currentTime;
+  muffle.frequency.cancelScheduledValues(t); muffle.frequency.setValueAtTime(260 + (1 - k) * 1500, t);
+  muffle.frequency.setTargetAtTime(OPEN(), t + 0.5 + k * 0.9, 0.7 + k * 1.1);
+  const r = ringG.gain; r.cancelScheduledValues(t); r.setValueAtTime(0, t); r.linearRampToValueAtTime(0.004 + 0.02 * k, t + 0.2); r.setTargetAtTime(0, t + 1.4 + 2.4 * k, 1.3 + 2.2 * k);
 }
 export function setRain(level) {
   if (!rain || !ctx) return;

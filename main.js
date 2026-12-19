@@ -3,6 +3,7 @@ import * as AU from './audio.js';
 import * as TX from './textures.js';
 import { createFX, FX_LIST } from './fx.js';
 import { createDress } from './dress.js';
+import { createSound } from './sound.js';
 
 /* =====================================================================
    RESIDENT NOT NICE: an original first-person survival-horror game.
@@ -1332,8 +1333,37 @@ function requestLock() {
   } catch (e) { locked = true; }   // e.g. no user gesture (controller start): play without a locked mouse
 }
 
+// ---------------------------------------------------------------- sound: the director (sound.js) and its switches
+const SND_KEY = 'rnn.snd.v1';
+const SND_LIST = [['startle', 'Sudden loud noises, dropouts, ear-ringing'], ['voices', 'Whispers, laughter, voices, radio, music box'], ['music', 'Strings, rising tones, reactive score'], ['low', 'Sub-bass and infrasound'], ['body', 'Heartbeat and breathing']];
+function loadSndPrefs() { try { return JSON.parse(localStorage.getItem(SND_KEY) || '{}') || {}; } catch (e) { return {}; } }
+function saveSndPrefs() { try { localStorage.setItem(SND_KEY, JSON.stringify(sndPrefs)); } catch (e) { /* storage may be unavailable */ } }
+const sndPrefs = Object.assign({ startle: true, voices: true, music: true, low: true, body: true, vol: 1, mute: false }, loadSndPrefs());
+if (params.has('quiet')) sndPrefs.startle = false;
+if (params.has('mute')) sndPrefs.mute = true;
+let sound = null;
+function applyVolume() { AU.setVolume(sndPrefs.mute ? 0 : sndPrefs.vol); }
+function ensureSound() {
+  applyVolume();
+  if (sound || params.has('nosnd')) return;
+  try { sound = createSound({ player, prefs: sndPrefs, getDress: () => dress, isGame: () => GAME, enemies: () => enemies }); }
+  catch (e) { console.warn('soundscape unavailable', e); sound = null; }
+}
+function toggleMute() { sndPrefs.mute = !sndPrefs.mute; applyVolume(); saveSndPrefs(); toast(sndPrefs.mute ? 'Sound off.' : 'Sound on.', 2); const c = $('snd-mute'); if (c) c.checked = !sndPrefs.mute; }
+function buildSndPanel() {
+  const host = $('sndlist'); if (!host) return;
+  host.innerHTML = '';
+  const mk = (id, label, checked, onchange) => { const l = document.createElement('label'); const i = document.createElement('input'); i.type = 'checkbox'; i.checked = checked; if (id) i.id = id; i.addEventListener('change', () => onchange(i.checked)); l.append(i, ' ' + label); host.appendChild(l); };
+  mk('snd-mute', 'Sound on (M)', !sndPrefs.mute, v => { sndPrefs.mute = !v; applyVolume(); saveSndPrefs(); });
+  for (const [k, label] of SND_LIST) mk('', label, sndPrefs[k] !== false, v => { sndPrefs[k] = v; saveSndPrefs(); });
+  const l = document.createElement('label'); l.className = 'vol'; const r = document.createElement('input'); r.type = 'range'; r.min = 0; r.max = 100; r.value = Math.round(sndPrefs.vol * 100);
+  r.addEventListener('input', () => { sndPrefs.vol = r.value / 100; applyVolume(); saveSndPrefs(); });
+  l.append('Volume ', r); host.appendChild(l);
+}
+buildSndPanel();
+
 function onGo() {
-  AU.initAudio(); AU.resumeAudio(); AU.click();
+  AU.initAudio(); AU.resumeAudio(); AU.click(); ensureSound();
   if (state === 'dead' || state === 'win') resetGame();
   if (state === 'menu') resetGame();
   state = 'play'; hideScreen(); el.hud.classList.remove('hidden');
@@ -1361,7 +1391,7 @@ const fmtTime = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStar
 function damage(n, from) {
   if (player.hitCool > 0 || state !== 'play') return;
   player.health -= n; player.damageTaken += n; player.hitCool = 1.0; player.shake = 0.5;
-  AU.hurt(); hurtFlash(1); rumble(260, 1.0, 0.7);
+  AU.hurt(); hurtFlash(1); rumble(260, 1.0, 0.7); if (sound) sound.onHurt();
   const dx = player.pos.x - from.x, dz = player.pos.z - from.z, d = Math.hypot(dx, dz) || 1;
   player.pos.x += dx / d * 0.9; player.pos.z += dz / d * 0.9; collide(player.pos, 0.35);
   if (player.health <= 0) { player.health = 0; die(); }
@@ -1399,7 +1429,7 @@ function update(dt) {
   if (player.moving) {
     player.bob += dt * (player.sprint ? 12 : 8);
     const ph = Math.floor(player.bob / Math.PI);
-    if (ph !== player.stepPhase) { player.stepPhase = ph; AU.footstep(player.sprint); }
+    if (ph !== player.stepPhase) { player.stepPhase = ph; AU.footstep(player.sprint); if (sound) sound.onStep(player.sprint); }
   }
   player.hitCool = Math.max(0, player.hitCool - dt);
   player.shake = Math.max(0, player.shake - dt * 1.5);
@@ -1492,6 +1522,7 @@ function update(dt) {
   // --- lamps
   updateFx(dt);
   if (!GAME) { updatePower(dt); updateRoomBulb(dt); updateStrobes(dt); updateMoonlight(dt); updateBacklitFog(dt); updatePhantoms(dt); updateFlames(dt); updateTubes(dt); updateSickLights(dt); updateShadowProxies(dt); if (dress) dress.update(dt); }
+  if (sound) sound.update(dt);
   for (const l of flickerLamps) {
     const t = player.time * 9 + l.seed;
     const n = Math.sin(t) * Math.sin(t * 2.7 + 1.3);
@@ -1610,6 +1641,7 @@ addEventListener('keydown', ev => {
     if (ev.code === 'KeyE') input.use = true;
     if (ev.code === 'KeyT' && !GAME) toggleStrobe();
     if (ev.code === 'KeyK') toggleFx();
+    if (ev.code === 'KeyM') toggleMute();
     if (ev.code === 'KeyF' && player.battery > 0) { player.light = !player.light; AU.click(); }
     if (['Space', 'ArrowUp', 'ArrowDown'].includes(ev.code)) ev.preventDefault();
   }
@@ -1778,7 +1810,7 @@ async function boot() {
     camera.position.set(cx(START.c), EYE, cz(START.r)); camera.rotation.set(0, START_YAW, 0);
     if (!MANUAL) renderer.setAnimationLoop(frame);
     window.__rnn = {
-      MODE, moons, fogLayers, sils, phantoms, flames, tubes, strobes, shadowProxies, sodium: () => sodium, power, get powerF() { return powerF; }, roomBulb: () => roomBulb, toggleStrobe, get dress() { return dress; }, THREE, renderer, scene, camera, player, enemies, doors, pickups, gate, props, spot, flickerLamps,
+      MODE, moons, fogLayers, sils, phantoms, flames, tubes, strobes, shadowProxies, sodium: () => sodium, power, get powerF() { return powerF; }, roomBulb: () => roomBulb, toggleStrobe, get dress() { return dress; }, get sound() { return sound; }, ensureSound, THREE, renderer, scene, camera, player, enemies, doors, pickups, gate, props, spot, flickerLamps,
       get state() { return state; }, cx, cz, CS, update, collide, findPath, lineOfSight,
       frame: dt => { pollGamepad(dt); if (state !== 'play') updatePadStatus(); update(dt); drawScene(); },
       render: () => drawScene(), fxState: () => ({ fx, fxDanger, fxBlood }),

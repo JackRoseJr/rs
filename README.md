@@ -48,6 +48,19 @@ Three free-standing door frames in the room lead to side wings (built far outsid
 
 Lightning waits for the strobes and tubes to be quiet, flashes at most twice in about 0.3 s, and is replaced by a slow soft glow when flashing lights are off (**T**, or reduced-motion). `?nodress` turns the whole layer off, `?nomirror` disables live reflections (also off on touch devices).
 
+## Sound design (sound.js, audio.js)
+
+Everything is synthesised in the browser; there are no sound files. Headphones are best: one-shot sounds are placed in 3D with HRTF panners, so a whisper can sit behind your left shoulder and footsteps can cross the floor above you.
+
+- **Always under the room:** low sub-bass drone and a 19 Hz infrasound tone (most speakers cannot reproduce it, and it is kept very quiet), howling wind that rises with gusts and tension, a clock you cannot see (it chimes, stops, and comes back running fast), and a radio between stations somewhere in the room with voices buried in the static.
+- **Scheduled by a small director** that follows a slowly moving "tension" value: whispers (some played backwards), a presence breathing close behind you that stops if you turn round, footsteps in the next room or overhead, footsteps that answer yours a beat late, creaking boards, voices through a wall, distant children laughing, metal scraping on metal, a detuned music box that creeps closer and winds down, dissonant strings (tritones, clusters, a sliding cluster), a rising Shepard tone, and something circling you that goes silent when you look at it.
+- **Takes over the whole mix:** a long silence broken by a sudden noise, sudden dropouts (sometimes stuttering), and after a shock the world goes underwater while a thin whine rings in and fades.
+- **Your body:** heartbeat and breathing that follow threat, stamina and sprinting. In the silence you hear them.
+- **A score that reacts:** a pad, a minor-second cluster, a quickening low pulse and a shriek fade in as `dress.danger` (or, in the manor mode, the nearest enemy) closes in.
+- **Space:** reverb length follows where you are (huge in the room, long in the hall, almost none in the cramped corridor, vast in the odd-scale room). A limiter sits at the end of the chain.
+
+Controls: **M** mutes. The title screen has a Sound panel with a volume slider and switches for sudden loud noises, voices, music, sub-bass and infrasound, and heartbeat. Choices are remembered. URL options: `?quiet` (no sudden loud noises, dropouts or ear-ringing), `?mute`, `?nosnd` (skip the director; the original ambience stays).
+
 ## Run locally
 
 ES modules need a web server (opening `index.html` from disk will not work):
@@ -68,6 +81,7 @@ Push this folder to the repo, then in **Settings > Pages** choose the `main` bra
 - `main.js`: renderer, map, player, enemies, game loop
 - `fx.js`: colour grading and post-processing pass
 - `dress.js`, `dress_tex.js`, `dress_things.js`: environment layer (wings, set dressing, weather, mirrors, doors)
+- `sound.js`: soundscape director (3D events, beds, score); `audio.js`: synth primitives and the output bus (reverb, muffle, dropout, limiter)
 - `textures.js`: procedural textures (no image files)
 - `audio.js`: procedural sound (no audio files)
 - `vendor/`: Three.js r187 (`three.webgpu.js`, `three.core.js`, `three.tsl.js`) and its MIT license
