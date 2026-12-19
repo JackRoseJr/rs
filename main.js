@@ -18,13 +18,13 @@ const GAME = MODE === 'manor';
 const ROOM_MAP = [
   '############',
   '#..........#',
-  '#........B.#',
   '#..........#',
   '#..........#',
   '#..........#',
-  '#.B........#',
   '#..........#',
-  '#........B.#',
+  '#..........#',
+  '#..........#',
+  '#..........#',
   '#..........#',
   '#.....S....#',
   '############',
@@ -60,7 +60,6 @@ const CS = 4;            // cell size (metres)
 const WH = 3.4;          // wall height
 const EYE = 1.65;
 const KEYS_NEEDED = 3;
-const FLASH_BASE = GAME ? 340 : 900;   // room: a narrow, bright, hard-edged beam
 const grid = MAP.map(r => r.split(''));
 const cellAt = (c, r) => (r < 0 || c < 0 || r >= ROWS || c >= COLS) ? '#' : grid[r][c];
 const cx = c => c * CS + CS / 2;
@@ -137,7 +136,7 @@ function buildScene() {
   }
 
   // Flashlight
-  spot = new THREE.SpotLight(0xfff0cf, FLASH_BASE, GAME ? 36 : 42, GAME ? 0.5 : 0.15, GAME ? 0.6 : 0.12, 2);
+  spot = new THREE.SpotLight(0xfff0cf, GAME ? 340 : 300, 36, GAME ? 0.5 : 0.42, GAME ? 0.6 : 0.25, 2);
   spot.position.set(0.22, -0.18, 0);
   spot.target.position.set(0, -0.05, -10);
   spot.castShadow = true;
@@ -632,7 +631,7 @@ function hurtFlash(a = 1) { el.hurt.style.opacity = String(a); setTimeout(() => 
 // ---------------------------------------------------------------- game flow
 function resetGame() {
   player.pos.set(cx(START.c), 0, cz(START.r)); player.yaw = START_YAW; player.pitch = 0;
-  player.health = 100; player.stamina = 100; player.exhausted = false; player.battery = 100; player.light = GAME; player.lowWarned = false;
+  player.health = 100; player.stamina = 100; player.exhausted = false; player.battery = 100; player.light = GAME;
   player.keys = 0; player.damageTaken = 0; player.time = 0; player.hitCool = 0; player.shake = 0;
   doors.forEach(d => { d.open = d.target = 0; d.solid = true; d.pivot.rotation.y = 0; });
   if (gate) { gate.open = gate.target = 0; gate.unlocked = false; gate.group.position.y = 0; }
@@ -732,14 +731,12 @@ function update(dt) {
 
   // --- flashlight
   if (player.light) {
-    player.battery -= (GAME ? 1.1 : 0.8) * dt;   // room: about two minutes of light per charge
-    if (!GAME && player.battery < 20 && !player.lowWarned) { player.lowWarned = true; toast('The flashlight is fading...', 3); }
-    if (player.battery <= 0) { player.battery = 0; player.light = false; toast('The flashlight dies.', 3); }
+    if (GAME) player.battery -= 1.1 * dt;   // the room has endless battery
+    if (player.battery <= 0) { player.battery = 0; player.light = false; toast('The flashlight dies...', 3); }
   }
   let flick = 1;
   if (player.light && player.battery < 22) flick = Math.random() < 0.18 ? 0.15 : 0.85;
-  const fade = GAME ? 1 : 0.3 + 0.7 * Math.min(1, player.battery / 40);   // room: beam dims below 40%
-  spot.intensity = player.light ? FLASH_BASE * fade * flick : 0;
+  spot.intensity = player.light ? (GAME ? 340 : 300) * flick : 0;
 
   // --- doors
   let nearest = null, nd = 3.4;
@@ -786,7 +783,7 @@ function update(dt) {
       if (p.type === 'health' && player.health >= 100) continue;
       p.taken = true; p.obj.visible = false;
       if (p.type === 'key') { player.keys++; AU.keyPickup(); toast(p.text, 5); updateObjective(); }
-      else if (p.type === 'battery') { const was = player.battery; player.battery = Math.min(100, player.battery + 45); if (was <= 0) player.light = true; if (player.battery > 25) player.lowWarned = false; AU.pickup(); toast('Fresh batteries.', 2.5); }
+      else if (p.type === 'battery') { player.battery = Math.min(100, player.battery + 45); if (!player.light && player.battery > 0) player.light = true; AU.pickup(); toast('Fresh batteries.', 2.5); }
       else if (p.type === 'health') { player.health = Math.min(100, player.health + 45); AU.pickup(); toast('You patch yourself up.', 2.5); }
     }
   }
