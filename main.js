@@ -458,8 +458,8 @@ function updateMoonlight(dt) {
 
 // ---------------------------------------------------------------- silhouettes against backlit fog
 const fogLayers = [], sils = [];
-function makeSilhouette(h, style, R) {
-  const mat = new THREE.MeshBasicMaterial({ color: 0x000000 });
+function makeSilhouette(h, style, R, mat0) {
+  const mat = mat0 || new THREE.MeshBasicMaterial({ color: 0x000000 });
   const g = new THREE.Group(), body = new THREE.Group(); g.add(body);
   const add = (geo, x, y, z, parent = body) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); parent.add(m); return m; };
   if (style === 'robed') {                       // tall tapering robe, narrow hood
@@ -537,6 +537,46 @@ function updateBacklitFog(dt) {
     const u = f.userData; f.userData.body.rotation.z = Math.sin(t * u.sp + u.ph) * 0.018;
   }
   backlit.spill.intensity = backlit.baseSpill * breathe;
+}
+
+
+// ---------------------------------------------------------------- shadows that move with no source
+// Invisible figures (they draw nothing, but still cast shadows) pace the room. Every shadow-casting light
+// in the room throws their shadows, so you see them slide across walls and floor with nothing there to cast them.
+const phantoms = []; let phantomDark = false;
+function buildPhantoms() {
+  const show = params.has('showphantoms');                // debug: reveal them as magenta figures
+  const mat = show ? new THREE.MeshBasicMaterial({ color: 0xff2aff }) : new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
+  const R = TX.mulberry(555), mid = (COLS * CS) / 2;
+  const ring = []; for (let i = 0; i < 10; i++) { const a = (i / 10) * Math.PI * 2, r = 7.5 + (i % 2) * 1.5; ring.push([mid + Math.cos(a) * r, mid + Math.sin(a) * r]); }
+  const defs = [
+    { h: 2.9, style: 'stick', wp: ring, speed: 0.55, pause: [2, 6] },                                   // circles the bulb
+    { h: 2.4, style: 'hunched', wp: [[12, 36], [36, 36], [36, 30], [14, 30]], speed: 0.7, pause: [3, 9] },  // paces the south half
+    { h: 2.7, style: 'robed', wp: [[5.7, 27], [5.7, 40]], speed: 0.45, pause: [1, 4], start: [5.7, 30] },     // slides past the broken window
+    { h: 2.8, style: 'antler', wp: [[42.3, 19], [42.3, 29]], speed: 0.4, pause: [2, 5], start: [42.3, 24] }, // slides past the ragged blinds
+  ];
+  for (const d of defs) {
+    const g = makeSilhouette(d.h, d.style, R, mat);
+    g.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = false; } });
+    const st = d.start || d.wp[0]; g.position.set(st[0], 0, st[1]); scene.add(g);
+    phantoms.push({ g, wp: d.wp, i: d.start ? 1 : 1, speed: d.speed, pause: d.pause, wait: R() * 3 });
+  }
+}
+function advancePhantom(p, d) {
+  while (d > 0) {
+    const t = p.wp[p.i % p.wp.length], dx = t[0] - p.g.position.x, dz = t[1] - p.g.position.z, dist = Math.hypot(dx, dz);
+    if (dist > 0.01) p.g.rotation.y = Math.atan2(dx, dz);
+    if (dist <= d) { p.g.position.x = t[0]; p.g.position.z = t[1]; d -= dist; p.i = (p.i + 1) % p.wp.length; p.wait = p.pause[0] + Math.random() * (p.pause[1] - p.pause[0]); break; }
+    p.g.position.x += dx / dist * d; p.g.position.z += dz / dist * d; d = 0;
+  }
+}
+function updatePhantoms(dt) {
+  const dark = !!roomBulb && roomBulb.light.intensity < roomBulb.base * 0.12, edge = dark && !phantomDark; phantomDark = dark;
+  for (const p of phantoms) {
+    if (edge && Math.random() < 0.7) advancePhantom(p, 1.5 + Math.random() * 2.5);   // when the bulb blacks out, they move while you can't see
+    if (p.wait > 0) { p.wait -= dt; continue; }
+    advancePhantom(p, p.speed * dt);
+  }
 }
 
 // ---------------------------------------------------------------- emergency strobes
@@ -674,6 +714,7 @@ function buildRoomProps() {
   // a stone statue at the far (north) end, lit from below, facing the room
   buildStatue(mid, 8);
   buildBacklitFog();
+  buildPhantoms();
 
   // a second chair knocked over in the corner
   const fallen = makeChair(wood); fallen.position.set(35, 0.31, 13); fallen.rotation.set(0, 0.6, Math.PI / 2); scene.add(fallen);
@@ -1063,7 +1104,7 @@ function update(dt) {
   camera.rotation.set(player.pitch + (player.moving ? Math.cos(player.bob * 0.5) * 0.004 : 0), player.yaw, (player.moving ? Math.sin(player.bob * 0.5) * 0.006 : 0));
 
   // --- lamps
-  if (!GAME) { updateRoomBulb(dt); updateStrobes(dt); updateMoonlight(dt); updateBacklitFog(dt); }
+  if (!GAME) { updateRoomBulb(dt); updateStrobes(dt); updateMoonlight(dt); updateBacklitFog(dt); updatePhantoms(dt); }
   for (const l of flickerLamps) {
     const t = player.time * 9 + l.seed;
     const n = Math.sin(t) * Math.sin(t * 2.7 + 1.3);
@@ -1348,7 +1389,7 @@ async function boot() {
     camera.position.set(cx(START.c), EYE, cz(START.r)); camera.rotation.set(0, START_YAW, 0);
     if (!MANUAL) renderer.setAnimationLoop(frame);
     window.__rnn = {
-      MODE, moons, fogLayers, sils, strobes, toggleStrobe, THREE, renderer, scene, camera, player, enemies, doors, pickups, gate, props, spot, flickerLamps,
+      MODE, moons, fogLayers, sils, phantoms, strobes, toggleStrobe, THREE, renderer, scene, camera, player, enemies, doors, pickups, gate, props, spot, flickerLamps,
       get state() { return state; }, cx, cz, CS, update, collide, findPath, lineOfSight,
       frame: dt => { pollGamepad(dt); if (state !== 'play') updatePadStatus(); update(dt); renderer.render(scene, camera); },
       render: () => renderer.render(scene, camera),
