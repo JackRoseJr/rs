@@ -17,6 +17,8 @@ Find the three brass keys, stay out of the dark, and reach the front gate.
 | F | Flashlight |
 | Esc | Pause |
 
+Gamepads work too (standard mapping, e.g. Xbox, PlayStation, Switch Pro): left stick moves, right stick looks, A or RB opens doors, X or Y toggles the flashlight, RT or B runs, Start pauses. Press A at the menu to begin. Rumble is used when you're hit.
+
 Touch devices get an on-screen stick, look area, USE / LIGHT / RUN buttons.
 
 Tips: the neighbours hate light (a flashlight beam slows them), but a lit torch also lets them see you from far away. Batteries and medkits are scattered around the house.

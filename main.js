@@ -66,7 +66,8 @@ const player = {
   keys: 0, moving: false, sprint: false, bob: 0, stepPhase: 0, hitCool: 0, shake: 0,
   damageTaken: 0, time: 0,
 };
-const input = { f: 0, r: 0, run: false, use: false, lookX: 0, lookY: 0 };
+const input = { f: 0, r: 0, run: false, use: false, lookX: 0, lookY: 0, pf: 0, pr: 0, padRun: false };
+let usingPad = false;
 const keys = new Set();
 let locked = false;
 
@@ -502,7 +503,7 @@ const fmtTime = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStar
 function damage(n, from) {
   if (player.hitCool > 0 || state !== 'play') return;
   player.health -= n; player.damageTaken += n; player.hitCool = 1.0; player.shake = 0.5;
-  AU.hurt(); hurtFlash(1);
+  AU.hurt(); hurtFlash(1); rumble(260, 1.0, 0.7);
   const dx = player.pos.x - from.x, dz = player.pos.z - from.z, d = Math.hypot(dx, dz) || 1;
   player.pos.x += dx / d * 0.9; player.pos.z += dz / d * 0.9; collide(player.pos, 0.35);
   if (player.health <= 0) { player.health = 0; die(); }
@@ -520,13 +521,13 @@ function update(dt) {
   if (input.lookX || input.lookY) { player.yaw -= input.lookX; player.pitch = Math.max(-1.45, Math.min(1.45, player.pitch - input.lookY)); input.lookX = input.lookY = 0; }
 
   // --- move
-  let f = input.f, rr = input.r;
+  let f = input.f + input.pf, rr = input.r + input.pr;
   if (keys.has('KeyW') || keys.has('ArrowUp')) f += 1;
   if (keys.has('KeyS') || keys.has('ArrowDown')) f -= 1;
   if (keys.has('KeyD') || keys.has('ArrowRight')) rr += 1;
   if (keys.has('KeyA') || keys.has('ArrowLeft')) rr -= 1;
   const mag = Math.hypot(f, rr); if (mag > 1) { f /= mag; rr /= mag; }
-  const wantRun = keys.has('ShiftLeft') || keys.has('ShiftRight') || input.run;
+  const wantRun = keys.has('ShiftLeft') || keys.has('ShiftRight') || input.run || input.padRun;
   player.moving = mag > 0.05;
   player.sprint = wantRun && player.moving && player.stamina > 0 && !player.exhausted;
   if (player.sprint) { player.stamina -= 24 * dt; if (player.stamina <= 0) { player.stamina = 0; player.exhausted = true; } }
@@ -580,7 +581,7 @@ function update(dt) {
 
   // prompts + interaction
   let prompt = '';
-  if (nearest) prompt = (nearest.target ? 'Close door' : 'Open door') + (isTouch ? ' (USE)' : ' [E]');
+  if (nearest) prompt = (nearest.target ? 'Close door' : 'Open door') + (usingPad ? ' [A]' : isTouch ? ' (USE)' : ' [E]');
   else if (gd < 5 && player.keys < KEYS_NEEDED) prompt = `The gate is locked. ${KEYS_NEEDED - player.keys} key${KEYS_NEEDED - player.keys > 1 ? 's' : ''} missing.`;
   setPrompt(prompt);
   if (input.use) {
@@ -740,6 +741,7 @@ function updateEnemy(e, dt) {
 // ---------------------------------------------------------------- input wiring
 addEventListener('keydown', ev => {
   if (ev.repeat) return;
+  usingPad = false;
   keys.add(ev.code);
   if (state === 'play') {
     if (ev.code === 'KeyE') input.use = true;
@@ -787,10 +789,71 @@ addEventListener('resize', () => {
   $('t-run').addEventListener('pointercancel', () => { input.run = false; });
 })();
 
+
+// ---------------------------------------------------------------- gamepad
+const pad = { prev: [], id: '' };
+const DEAD = 0.2;
+function axisPair(x, y) {
+  const m = Math.hypot(x, y);
+  if (m < DEAD) return [0, 0];
+  const k = Math.min(1, (m - DEAD) / (1 - DEAD)) / m;
+  return [x * k, y * k];
+}
+function activePad() {
+  const list = navigator.getGamepads ? navigator.getGamepads() : [];
+  for (const g of list) if (g && g.connected) return g;
+  return null;
+}
+function rumble(ms, strong, weak) {
+  const g = activePad();
+  const a = g && (g.vibrationActuator || (g.hapticActuators && g.hapticActuators[0]));
+  if (!a || !usingPad) return;
+  try {
+    if (a.playEffect) a.playEffect('dual-rumble', { startDelay: 0, duration: ms, weakMagnitude: weak, strongMagnitude: strong });
+    else if (a.pulse) a.pulse(strong, ms);
+  } catch (e) { /* rumble is optional */ }
+}
+function pollGamepad(dt) {
+  const g = activePad();
+  input.pf = input.pr = 0; input.padRun = false;
+  if (!g) { pad.prev = []; return; }
+  const b = i => (g.buttons[i] ? g.buttons[i].pressed || g.buttons[i].value > 0.5 : false);
+  const edge = i => { const now = b(i), was = !!pad.prev[i]; return now && !was; };
+  const [lx, ly] = axisPair(g.axes[0] || 0, g.axes[1] || 0);
+  const [rx, ry] = axisPair(g.axes[2] || 0, g.axes[3] || 0);
+  const anyBtn = g.buttons.some((x, i) => x && (x.pressed || x.value > 0.5));
+  if (lx || ly || rx || ry || anyBtn) { if (!usingPad) usingPad = true; AU.resumeAudio(); }
+
+  if (state === 'play') {
+    input.pf = -ly; input.pr = lx;
+    // right stick look, slightly accelerated for fine aim near the centre
+    const sens = 2.7;
+    const curve = v => Math.sign(v) * Math.pow(Math.abs(v), 1.5);
+    input.lookX += curve(rx) * sens * dt;
+    input.lookY += curve(ry) * sens * dt;
+    input.padRun = (g.buttons[7] && g.buttons[7].value > 0.3) || b(10) || b(1);
+    if (edge(0) || edge(5)) input.use = true;                       // A or RB
+    if ((edge(2) || edge(3)) && player.battery > 0) { player.light = !player.light; AU.click(); }   // X or Y
+    if (edge(9)) pause();                                           // Start
+  } else if (state === 'menu' || state === 'pause' || state === 'dead' || state === 'win') {
+    if (edge(0) || edge(9)) onGo();                                 // A or Start
+  }
+  pad.prev = g.buttons.map((x, i) => b(i));
+}
+addEventListener('gamepadconnected', e => {
+  usingPad = true; pad.id = e.gamepad.id;
+  if (state === 'play') toast('Controller connected.', 2.5);
+});
+addEventListener('gamepaddisconnected', () => {
+  pad.prev = []; input.pf = input.pr = 0; input.padRun = false;
+  if (state === 'play') pause();
+});
+
 // ---------------------------------------------------------------- loop
 let lastT = 0, fpsAcc = 0, fpsN = 0;
 function frame(t) {
   const dt = Math.min(0.05, (t - lastT) / 1000 || 0.016); lastT = t;
+  pollGamepad(dt);
   update(dt);
   renderer.render(scene, camera);
   fpsAcc += dt; fpsN++;
@@ -819,7 +882,7 @@ async function boot() {
     window.__rnn = {
       THREE, renderer, scene, camera, player, enemies, doors, pickups, gate, props, spot, flickerLamps,
       get state() { return state; }, cx, cz, CS, update, collide, findPath, lineOfSight,
-      frame: dt => { update(dt); renderer.render(scene, camera); },
+      frame: dt => { pollGamepad(dt); update(dt); renderer.render(scene, camera); },
       render: () => renderer.render(scene, camera),
       start: () => onGo(),
     };

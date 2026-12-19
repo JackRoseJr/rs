@@ -62,3 +62,4 @@ button { font:inherit; }
 #touch button { position:absolute; pointer-events:auto; width:68px; height:68px; border-radius:50%;
   border:1px solid rgba(255,255,255,.25); background:rgba(0,0,0,.4); color:var(--ink); font-size:11px; letter-spacing:.08em; }
 #t-use { right:26px; bottom:120px; } #t-light { right:104px; bottom:60px; } #t-run { right:26px; bottom:34px; width:60px; height:60px; }
+.small.pad { margin:-6px 0 16px; color:var(--dim); font:12px Georgia, serif; } .small.pad b { color:var(--ink); font-weight:600; }
