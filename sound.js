@@ -393,11 +393,11 @@ export function createSound(S) {
     const kind = pick(['slam', 'slam', 'glass', 'knock']), pos = polar(kind === 'knock' ? 3 : rr(5, 9), rr(90, 270), 1.3);
     if (kind === 'knock') for (let i = 0; i < 3; i++) play(B.knock, { pos, gain: 0.9, delay: i * 0.38, ref: 2 });
     else play(kind === 'slam' ? B.slam : B.glass, { pos, gain: 0.7, ref: 2.5 });
-    A.shock(0.55); bump = Math.max(bump, 0.55);
+    A.shock(0.55); bump = Math.max(bump, 0.55); if (S.onBang) S.onBang();
   }
 
   // 58 / 59 the heart and breath. They are scheduled ahead on the audio clock so the rhythm stays even.
-  const body = { heartT: 0, breathT: 0, inhale: true };
+  const body = { heartT: 0, breathT: 0, inhale: true, cyc: null };
   function bodyStep(dt) {
     const now = ctx.currentTime;
     const stamina = P.stamina == null ? 100 : P.stamina, tired = 1 - clamp(stamina / 100, 0, 1), sprint = P.sprint ? 1 : 0;
@@ -412,6 +412,7 @@ export function createSound(S) {
     const half = 1.9 - 1.3 * bl;
     while (body.breathT < now + 0.22) {
       if (bl > 0.1) { const rate = 1.1 / (half * 0.7) * 0.9; play(body.inhale ? B.breathIn : B.breathOut, { gain: 0.03 + 0.2 * bl, rate: clamp(rate, 0.7, 1.6), delay: body.breathT - now }); }
+      if (body.inhale) body.cyc = { start: body.breathT, half };
       body.inhale = !body.inhale; body.breathT += half;
     }
   }
@@ -506,5 +507,6 @@ export function createSound(S) {
   // pickups, damage and other game moments
   const onHurt = () => { if (on('startle')) A.shock(0.4); bump = Math.max(bump, 0.4); };
   A.setZone('main');
-  return { update, onStep, onHurt, fire, events: EV.map(e => e.n), get tension() { return thS; }, get zone() { return zone; }, get infra() { return infraBus.gain.value; }, get voices() { return voices; }, quiet, B, play, startQuiet, bang };
+  const breath = () => { const c = body.cyc; if (!c) return null; const u = (ctx.currentTime - c.start) / (2 * c.half); return { phase: u - Math.floor(u), half: c.half }; };
+  return { update, onStep, onHurt, fire, breath, events: EV.map(e => e.n), get tension() { return thS; }, get zone() { return zone; }, get infra() { return infraBus.gain.value; }, get voices() { return voices; }, quiet, B, play, startQuiet, bang };
 }

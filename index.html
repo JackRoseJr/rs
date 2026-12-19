@@ -22,6 +22,17 @@
 
 <div id="grain"></div>
 <div id="vignette"></div>
+<div id="cam" class="hidden">
+  <i class="cb tl"></i><i class="cb tr"></i><i class="cb bl"></i><i class="cb br"></i>
+  <div id="cam-rec"><i></i>REC</div>
+  <div id="cam-bat"><b></b><b></b><b></b></div>
+  <div id="cam-label">CAM 1</div>
+  <div id="cam-tc">00:00:00:00</div>
+  <div id="cam-date">SP &nbsp;03 NOV 1998</div>
+  <div id="cam-focus"></div>
+  <div id="cam-skip">SPACE to skip</div>
+  <div id="cam-track"></div>
+</div>
 <div id="hurt"></div>
 <div id="flash"></div>
 
@@ -59,6 +70,8 @@
       <li><b>E</b> open doors</li>
       <li><b>F</b> flashlight</li>
       <li><b>M</b> mute</li>
+      <li><b>V</b> found footage</li>
+      <li><b>C</b> watch the room</li>
       <li><b>ESC</b> pause</li>
     </ul>
     <ul class="controls hidden" id="controls-touch">
@@ -71,6 +84,7 @@
     <p class="small pad">Controller: <b>L-stick</b> move &middot; <b>R-stick</b> look &middot; <b>A / RB</b> use &middot; <b>X / Y</b> light &middot; <b>RT / B</b> run &middot; <b>Start</b> pause</p>
     <p class="warn hidden" id="warn"></p>
     <p class="small">Headphones recommended: sounds are placed in 3D around you. Contains sudden loud noises; <b>M</b> mutes.</p>
+    <details class="fx" id="campanel"><summary>Camera: what moves</summary><div id="camlist"></div></details>
     <details class="fx" id="sndpanel"><summary>Sound: what you will hear</summary><div id="sndlist"></div></details>
     <details class="fx hidden" id="fxpanel"><summary>Look: colour &amp; filters</summary><div id="fxlist"></div></details>
     <p class="small" id="padstatus"></p>

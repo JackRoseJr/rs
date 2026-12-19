@@ -61,6 +61,20 @@ Everything is synthesised in the browser; there are no sound files. Headphones a
 
 Controls: **M** mutes. The title screen has a Sound panel with a volume slider and switches for sudden loud noises, voices, music, sub-bass and infrasound, and heartbeat. Choices are remembered. URL options: `?quiet` (no sudden loud noises, dropouts or ear-ringing), `?mute`, `?nosnd` (skip the director; the original ambience stays).
 
+## Camera and framing (cinema.js)
+
+The game places the camera as before; `cinema.js` then adds to it each frame, so what you can see and what can see you never depend on it.
+
+- **Dutch angles:** the frame leans when fear spikes and in the odd-scale room, with a slow drift.
+- **Handheld shake and breathing sway:** more when you run, tire or are afraid; head-bob adds a sideways sway; the camera rises and falls with your breath, in step with the breathing you hear.
+- **Push-ins and the dolly zoom:** a slow creeping zoom that snaps back, and (after a bang, or when tension is high) a dolly pull-back or push-in with the field of view countering it so the middle of the picture holds still while the room stretches.
+- **Restricted field of view:** it narrows with fear and tiredness, and per area (the cramped corridor is tighter, the odd-scale room wider).
+- **Found footage:** a camcorder viewfinder (REC, battery, timecode, date, focus box, tracking band, autofocus hunting). By default it comes and goes; **V** cycles Now and then / Always / Never.
+- **Long locked-off takes:** now and then, when you are calm in the main room, the view cuts to a fixed high corner camera for about 25 seconds and your controls lock. Space (or E / A) skips; **C** starts one on demand. Things in the room carry on as if you were still looking where you were, so watch the whole frame.
+- **A thing at the edge of the frame:** a pale tall smear that holds itself just inside the dark edge of your view; if you turn to it, it slides away to the edge again. It only moves in jerks. In a locked-off take it stands at the far edge for a few seconds.
+
+Title screen: a "Camera: what moves" panel switches each of these off (remembered). If your device asks for reduced motion, tilt, shake, sway and push-ins start off (`?cam` forces them on). `?nocam` turns the whole module off.
+
 ## Run locally
 
 ES modules need a web server (opening `index.html` from disk will not work):
@@ -81,6 +95,7 @@ Push this folder to the repo, then in **Settings > Pages** choose the `main` bra
 - `main.js`: renderer, map, player, enemies, game loop
 - `fx.js`: colour grading and post-processing pass
 - `dress.js`, `dress_tex.js`, `dress_things.js`: environment layer (wings, set dressing, weather, mirrors, doors)
+- `cinema.js`: camera and framing effects, found-footage overlay, locked-off takes, the edge-of-frame figure
 - `sound.js`: soundscape director (3D events, beds, score); `audio.js`: synth primitives and the output bus (reverb, muffle, dropout, limiter)
 - `textures.js`: procedural textures (no image files)
 - `audio.js`: procedural sound (no audio files)

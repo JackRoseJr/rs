@@ -107,6 +107,8 @@ export const getCtx = () => ctx;
 export const getMaster = () => master;
 export const getBed = () => bed;
 export const getNoise = () => noiseBuf;
+// a standing filter on everything (a camera's microphone, a wall): 0 = open
+export function setFilter(hz, tc = 0.3) { if (!muffle || !ctx) return; const t = ctx.currentTime; muffle.frequency.cancelScheduledValues(t); muffle.frequency.setTargetAtTime(hz > 0 ? hz : OPEN(), t, tc); }
 export function setVolume(v) { if (volG && ctx) volG.gain.setTargetAtTime(Math.max(0, Math.min(1.5, v)), ctx.currentTime, 0.05); }
 export function setDuck(level, tc = 0.5) { if (bed && ctx) bed.gain.setTargetAtTime(Math.max(0, level), ctx.currentTime, tc); }
 const ZONES = { main: [0.3, 0.04], hall: [0.26, 0.09], corr: [0.03, 0.24], room: [0.4, 0.02] };
